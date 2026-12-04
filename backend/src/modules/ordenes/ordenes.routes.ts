@@ -226,8 +226,23 @@ ordenesRouter.post('/:id/tomar', async (req, res, next) => {
 });
 
 // Editar datos de la orden (diagnostico, cotizacion, autorizacion, etc.).
+// Una vez que la orden esta reparada/entregada, el diagnostico/cotizacion y las
+// refacciones quedan bloqueados para todos salvo ADMINISTRADOR.
+const BLOQUEO_EDICION: EstatusOrden[] = ['LISTO_ENTREGA_REPARADO', 'ENTREGADO'];
+async function bloqueoEdicion(ordenId: number, user: { roles: string[] }): Promise<{ notFound?: boolean; bloqueado?: boolean }> {
+  const o = await prisma.ordenTrabajo.findUnique({ where: { id: ordenId }, select: { estatus: true } });
+  if (!o) return { notFound: true };
+  if (BLOQUEO_EDICION.includes(o.estatus) && !user.roles.includes('ADMINISTRADOR')) return { bloqueado: true };
+  return {};
+}
+const MSG_BLOQUEO = 'La orden ya está reparada/entregada: solo un administrador puede editar diagnóstico, cotización o refacciones.';
+
 ordenesRouter.patch('/:id', async (req, res, next) => {
   try {
+    const ordenId = Number(req.params.id);
+    const chk = await bloqueoEdicion(ordenId, req.user!);
+    if (chk.notFound) return res.status(404).json({ error: 'Orden no encontrada' });
+    if (chk.bloqueado) return res.status(403).json({ error: MSG_BLOQUEO });
     const d = z.object({
       fallaReportada: z.string().min(1).optional(),
       estadoFisico: z.string().optional(),
@@ -241,7 +256,7 @@ ordenesRouter.patch('/:id', async (req, res, next) => {
     }).parse(req.body);
     const { autorizada, ...campos } = d;
     const orden = await prisma.ordenTrabajo.update({
-      where: { id: Number(req.params.id) },
+      where: { id: ordenId },
       data: { ...campos, ...(autorizada ? { autorizadaEn: new Date() } : {}) },
     });
     res.json(orden);
@@ -252,6 +267,9 @@ ordenesRouter.patch('/:id', async (req, res, next) => {
 ordenesRouter.post('/:id/consumos', async (req, res, next) => {
   try {
     const ordenId = Number(req.params.id);
+    const chk = await bloqueoEdicion(ordenId, req.user!);
+    if (chk.notFound) return res.status(404).json({ error: 'Orden no encontrada' });
+    if (chk.bloqueado) return res.status(403).json({ error: MSG_BLOQUEO });
     const { productoId, cantidad } = z.object({
       productoId: z.coerce.number(), cantidad: z.coerce.number().positive(),
     }).parse(req.body);
@@ -274,6 +292,41 @@ ordenesRouter.post('/:id/consumos', async (req, res, next) => {
       return c;
     });
     res.status(201).json(consumo);
+  } catch (e) { next(e); }
+});
+
+// Editar el precio unitario de un consumo (p. ej. mano de obra / servicio).
+ordenesRouter.put('/:id/consumos/:consumoId', async (req, res, next) => {
+  try {
+    const ordenId = Number(req.params.id);
+    const chk = await bloqueoEdicion(ordenId, req.user!);
+    if (chk.notFound) return res.status(404).json({ error: 'Orden no encontrada' });
+    if (chk.bloqueado) return res.status(403).json({ error: MSG_BLOQUEO });
+    const { precioUnit } = z.object({ precioUnit: z.coerce.number().min(0) }).parse(req.body);
+    const consumo = await prisma.consumoRefaccion.findFirst({ where: { id: Number(req.params.consumoId), ordenId } });
+    if (!consumo) return res.status(404).json({ error: 'Consumo no encontrado' });
+    const upd = await prisma.consumoRefaccion.update({ where: { id: consumo.id }, data: { precioUnit } });
+    res.json(upd);
+  } catch (e) { next(e); }
+});
+
+// Eliminar un consumo de la orden (reingresa el inventario si controla stock).
+ordenesRouter.delete('/:id/consumos/:consumoId', async (req, res, next) => {
+  try {
+    const ordenId = Number(req.params.id);
+    const chk = await bloqueoEdicion(ordenId, req.user!);
+    if (chk.notFound) return res.status(404).json({ error: 'Orden no encontrada' });
+    if (chk.bloqueado) return res.status(403).json({ error: MSG_BLOQUEO });
+    const consumo = await prisma.consumoRefaccion.findFirst({ where: { id: Number(req.params.consumoId), ordenId }, include: { producto: true } });
+    if (!consumo) return res.status(404).json({ error: 'Consumo no encontrado' });
+    const controlaStock = consumo.producto.tipo !== 'SERVICIO' && consumo.producto.controlStock;
+    await prisma.$transaction(async (tx) => {
+      await tx.consumoRefaccion.delete({ where: { id: consumo.id } });
+      if (controlaStock) {
+        await aplicarMovimiento(tx, { productoId: consumo.productoId, tipo: 'ENTRADA', cantidad: Number(consumo.cantidad), motivo: `Reversa refaccion orden ${ordenId}`, refTipo: 'ORDEN', refId: String(ordenId), usuarioId: req.user!.id });
+      }
+    });
+    res.json({ ok: true });
   } catch (e) { next(e); }
 });
 

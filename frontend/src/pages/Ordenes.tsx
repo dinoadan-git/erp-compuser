@@ -264,45 +264,52 @@ export default function Ordenes() {
                   <span className="text-xs font-semibold text-slate-500">Equipo {i + 1} — generará la orden {items.length > 1 ? `(${i + 1} de ${items.length})` : ''}</span>
                   {items.length > 1 && <button onClick={() => setItems((its) => its.filter((_, idx) => idx !== i))} className="text-red-500 text-xs">quitar</button>}
                 </div>
-                <div className="grid md:grid-cols-2 gap-3">
-                  <div>
-                    <div className="text-xs text-slate-500 mb-1">Equipo</div>
-                    {!it.nuevo && equiposCliente.length > 0 ? (<>
-                      <select value={it.equipoId} onChange={(e) => setItem(i, { equipoId: e.target.value })} className="w-full border rounded px-2 py-1">
-                        <option value="">Selecciona un equipo del cliente…</option>
-                        {equiposCliente.map((eq) => <option key={eq.id} value={eq.id}>{eq.tipo} {eq.marca} {eq.modelo} ({eq.numeroSerie || 's/n'})</option>)}
-                      </select>
-                      <button onClick={() => setItem(i, { nuevo: true, equipoId: '' })} className="text-primary-600 text-xs mt-1">+ Equipo nuevo</button>
-                    </>) : (<div className="grid grid-cols-2 gap-1">
-                      <select value={it.eqTipo} onChange={(e) => setItem(i, { eqTipo: e.target.value })} className="border rounded px-2 py-1">{TIPOS_EQUIPO.map((t) => <option key={t} value={t}>{t}</option>)}</select>
-                      <input className="border rounded px-2 py-1" placeholder="Marca" value={it.eqMarca} onChange={(e) => setItem(i, { eqMarca: e.target.value })} />
-                      <input className="border rounded px-2 py-1" placeholder="Modelo" value={it.eqModelo} onChange={(e) => setItem(i, { eqModelo: e.target.value })} />
-                      <input className="border rounded px-2 py-1" placeholder="No. de serie" value={it.eqSerie} onChange={(e) => setItem(i, { eqSerie: e.target.value })} />
-                      {equiposCliente.length > 0 && <button onClick={() => setItem(i, { nuevo: false })} className="text-slate-500 text-xs col-span-2 text-left">usar equipo existente del cliente</button>}
-                    </div>)}
-                  </div>
-                  <div className="grid grid-cols-1 gap-2">
-                    <div><div className="text-xs text-slate-500 mb-1">Falla reportada</div><textarea rows={1} className="w-full border rounded px-2 py-1" value={it.falla} onChange={(e) => setItem(i, { falla: e.target.value })} /></div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <input className="border rounded px-2 py-1" placeholder="Estado físico / accesorios" value={it.estadoFisico} onChange={(e) => setItem(i, { estadoFisico: e.target.value })} />
-                      <select value={it.tipoGarantia} onChange={(e) => setItem(i, { tipoGarantia: e.target.value })} className="border rounded px-2 py-1"><option value="NINGUNA">Sin garantía</option><option value="EPSON">Garantía EPSON</option><option value="TALLER">Garantía taller</option></select>
+                {/* Equipo */}
+                <div className="mb-3">
+                  <div className="mb-1 text-xs font-medium text-slate-500">Equipo</div>
+                  {!it.nuevo && equiposCliente.length > 0 ? (<>
+                    <select value={it.equipoId} onChange={(e) => setItem(i, { equipoId: e.target.value })}>
+                      <option value="">Selecciona un equipo del cliente…</option>
+                      {equiposCliente.map((eq) => <option key={eq.id} value={eq.id}>{eq.tipo} {eq.marca} {eq.modelo} ({eq.numeroSerie || 's/n'})</option>)}
+                    </select>
+                    <button onClick={() => setItem(i, { nuevo: true, equipoId: '' })} className="mt-1 text-xs text-primary-600">+ Equipo nuevo</button>
+                  </>) : (<>
+                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                      <select value={it.eqTipo} onChange={(e) => setItem(i, { eqTipo: e.target.value })}>{TIPOS_EQUIPO.map((t) => <option key={t} value={t}>{t}</option>)}</select>
+                      <input placeholder="Marca" value={it.eqMarca} onChange={(e) => setItem(i, { eqMarca: e.target.value })} />
+                      <input placeholder="Modelo" value={it.eqModelo} onChange={(e) => setItem(i, { eqModelo: e.target.value })} />
+                      <input placeholder="No. de serie" value={it.eqSerie} onChange={(e) => setItem(i, { eqSerie: e.target.value })} />
                     </div>
+                    {equiposCliente.length > 0 && <button onClick={() => setItem(i, { nuevo: false })} className="mt-1 text-xs text-slate-500">usar equipo existente del cliente</button>}
+                  </>)}
+                </div>
+
+                {/* Falla y diagnóstico: textareas grandes lado a lado */}
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <div className="mb-1 text-xs font-medium text-slate-500">Falla reportada</div>
+                    <textarea style={{ minHeight: '150px' }} placeholder="Descripción de la falla reportada por el cliente" value={it.falla} onChange={(e) => setItem(i, { falla: e.target.value })} />
+                  </div>
+                  <div>
+                    <div className="mb-1 text-xs font-medium text-slate-500">Diagnóstico / observaciones de revisión</div>
+                    <textarea style={{ minHeight: '150px' }} placeholder="Qué se revisará o diagnóstico inicial (opcional)" value={it.diagnostico} onChange={(e) => setItem(i, { diagnostico: e.target.value })} />
                   </div>
                 </div>
 
-                {/* Diagnóstico y cotización por equipo */}
-                <div className="mt-3 grid gap-2 border-t border-slate-200 pt-3 md:grid-cols-3">
-                  <div className="md:col-span-2">
-                    <div className="mb-1 text-xs text-slate-500">Diagnóstico / observaciones de revisión</div>
-                    <textarea rows={1} className="w-full border rounded px-2 py-1" placeholder="Qué se revisará o diagnóstico inicial (opcional)" value={it.diagnostico} onChange={(e) => setItem(i, { diagnostico: e.target.value })} />
-                  </div>
-                  <div>
-                    <div className="mb-1 text-xs text-slate-500">Costo de diagnóstico</div>
+                {/* Estado, garantía y costo de diagnóstico */}
+                <div className="mt-3 grid gap-3 sm:grid-cols-3">
+                  <label className="block"><span className="lbl">Estado físico / accesorios</span>
+                    <input placeholder="Ej. sin cables, rayado" value={it.estadoFisico} onChange={(e) => setItem(i, { estadoFisico: e.target.value })} />
+                  </label>
+                  <label className="block"><span className="lbl">Garantía</span>
+                    <select value={it.tipoGarantia} onChange={(e) => setItem(i, { tipoGarantia: e.target.value })}><option value="NINGUNA">Sin garantía</option><option value="EPSON">Garantía EPSON</option><option value="TALLER">Garantía taller</option></select>
+                  </label>
+                  <label className="block"><span className="lbl">Costo de diagnóstico</span>
                     <div className="relative">
                       <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400">$</span>
                       <input type="number" min={0} step="0.01" style={{ paddingLeft: '1.25rem' }} value={it.costoDiagnostico} onChange={(e) => setItem(i, { costoDiagnostico: e.target.value })} />
                     </div>
-                  </div>
+                  </label>
                 </div>
               </div>
             ))}
@@ -426,6 +433,15 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
     try { await api.post(`/ordenes/${orden.id}/consumos`, { productoId, cantidad: Number(cant) }); setMsg('Refaccion consumida (inventario descontado)'); setQ(''); setProds([]); onReload(); }
     catch (e: any) { setMsg(e?.response?.data?.error ?? 'Error'); }
   }
+  async function guardarPrecioConsumo(consumoId: number, precioUnit: number) {
+    try { await api.put(`/ordenes/${orden.id}/consumos/${consumoId}`, { precioUnit }); setMsg('Precio actualizado'); onReload(); }
+    catch (e: any) { setMsg(e?.response?.data?.error ?? 'Error'); }
+  }
+  async function eliminarConsumo(consumoId: number) {
+    if (!confirm('¿Eliminar esta partida de la orden?')) return;
+    try { await api.delete(`/ordenes/${orden.id}/consumos/${consumoId}`); setMsg('Partida eliminada'); onReload(); }
+    catch (e: any) { setMsg(e?.response?.data?.error ?? 'Error'); }
+  }
 
   const navigate = useNavigate();
   const partsNet = (orden.consumos || []).reduce((s: number, c: any) => s + Number(c.cantidad) * Number(c.precioUnit), 0);
@@ -454,24 +470,27 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
   }
 
   const esTecnico = user?.roles?.includes('TECNICO');
+  const esAdmin = user?.roles?.includes('ADMINISTRADOR');
+  // Reparada/entregada: diagnóstico/cotización y refacciones quedan bloqueados salvo admin.
+  const bloqueado = ['LISTO_ENTREGA_REPARADO', 'ENTREGADO'].includes(orden.estatus) && !esAdmin;
 
   return (
     <div>
-      <button onClick={onBack} className="mb-3 text-sm font-medium text-primary-600 hover:text-primary-700">← Volver a la lista</button>
-      {msg && <div className="mb-4 rounded-xl bg-primary-50 px-4 py-3 text-sm text-primary-800 ring-1 ring-primary-100">{msg}</div>}
-      <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold">Folio #{orden.folio}</h1>
-            <span className={`pill ${pillEstatus(orden.estatus)}`}>{ESTATUS_LABEL[orden.estatus] ?? orden.estatus}</span>
+      {/* Barra superior fija al hacer scroll */}
+      <div className="sticky top-16 z-20 -mx-4 mb-4 border-b border-slate-200 bg-slate-50/90 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <button onClick={onBack} className="text-sm font-medium text-primary-600 hover:text-primary-700">← Volver</button>
+          <h1 className="text-xl font-bold">Folio #{orden.folio}</h1>
+          <span className={`pill ${pillEstatus(orden.estatus)}`}>{ESTATUS_LABEL[orden.estatus] ?? orden.estatus}</span>
+          <span className="hidden text-sm text-slate-500 md:inline">· {orden.cliente?.nombre} · {orden.equipo?.tipo} {orden.equipo?.marca} {orden.equipo?.modelo} ({orden.equipo?.numeroSerie || 's/n'})</span>
+          <div className="ml-auto flex items-center gap-2">
+            <button onClick={() => generarComprobanteRecepcion(orden, empresa)} className="btn-ghost text-xs">Comprobante recepción</button>
+            <button onClick={() => generarOrdenPdf(orden, empresa)} className="btn-primary text-xs">Orden de servicio PDF</button>
           </div>
-          <p className="mt-1 text-sm text-slate-500">{orden.cliente?.nombre} · {orden.equipo?.tipo} {orden.equipo?.marca} {orden.equipo?.modelo} ({orden.equipo?.numeroSerie || 's/n'})</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <button onClick={() => generarComprobanteRecepcion(orden, empresa)} className="btn-ghost text-xs">Comprobante recepción</button>
-          <button onClick={() => generarOrdenPdf(orden, empresa)} className="btn-primary text-xs">Orden de servicio PDF</button>
         </div>
       </div>
+      {msg && <div className="mb-4 rounded-xl bg-primary-50 px-4 py-3 text-sm text-primary-800 ring-1 ring-primary-100">{msg}</div>}
+      <p className="mb-4 text-sm text-slate-500 md:hidden">{orden.cliente?.nombre} · {orden.equipo?.tipo} {orden.equipo?.marca} {orden.equipo?.modelo} ({orden.equipo?.numeroSerie || 's/n'})</p>
 
       <div className="grid md:grid-cols-2 gap-4">
         {/* Datos */}
@@ -508,47 +527,66 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
 
         {/* Diagnostico y cotizacion */}
         <div className="card text-sm space-y-2 md:col-span-2">
-          <h2 className="font-semibold">Diagnostico y cotizacion</h2>
-          <textarea className="w-full border rounded px-2 py-1" rows={2} placeholder="Diagnostico del tecnico" value={ed.diagnostico} onChange={(e) => setEd({ ...ed, diagnostico: e.target.value })} />
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-            <label>Costo diagnostico<input type="number" className="w-full border rounded px-2 py-1" value={ed.costoDiagnostico} onChange={(e) => setEd({ ...ed, costoDiagnostico: Number(e.target.value) })} /></label>
-            <label>Cotizacion total<input type="number" className="w-full border rounded px-2 py-1" value={ed.cotizacionTotal} onChange={(e) => setEd({ ...ed, cotizacionTotal: Number(e.target.value) })} /></label>
-            <label>Garantia<select className="w-full border rounded px-2 py-1" value={ed.tipoGarantia} onChange={(e) => setEd({ ...ed, tipoGarantia: e.target.value })}><option value="NINGUNA">Ninguna</option><option value="EPSON">EPSON</option><option value="TALLER">Taller</option></select></label>
+          <div className="flex items-center justify-between">
+            <h2 className="font-semibold">Diagnostico y cotizacion</h2>
+            {bloqueado && <span className="pill pill-gray">🔒 Bloqueado (reparada/entregada)</span>}
           </div>
-          <button onClick={guardarEdicion} className="btn-primary px-4 py-1.5">Guardar cambios</button>
+          {bloqueado && <p className="text-xs text-amber-600">La orden ya está reparada/entregada. Solo un administrador puede editar este bloque.</p>}
+          <textarea className="w-full" style={{ minHeight: '110px' }} placeholder="Diagnostico del tecnico" value={ed.diagnostico} disabled={bloqueado} onChange={(e) => setEd({ ...ed, diagnostico: e.target.value })} />
+          <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+            <label><span className="lbl">Costo diagnostico</span><input type="number" value={ed.costoDiagnostico} disabled={bloqueado} onChange={(e) => setEd({ ...ed, costoDiagnostico: Number(e.target.value) })} /></label>
+            <label><span className="lbl">Cotizacion total</span><input type="number" value={ed.cotizacionTotal} disabled={bloqueado} onChange={(e) => setEd({ ...ed, cotizacionTotal: Number(e.target.value) })} /></label>
+            <label><span className="lbl">Garantia</span><select value={ed.tipoGarantia} disabled={bloqueado} onChange={(e) => setEd({ ...ed, tipoGarantia: e.target.value })}><option value="NINGUNA">Ninguna</option><option value="EPSON">EPSON</option><option value="TALLER">Taller</option></select></label>
+          </div>
+          {!bloqueado && <button onClick={guardarEdicion} className="btn-primary px-4 py-1.5">Guardar cambios</button>}
         </div>
 
         {/* Refacciones / materiales */}
         <div className="card text-sm md:col-span-2">
-          <h2 className="font-semibold mb-2">Refacciones y materiales usados</h2>
+          <div className="mb-2 flex items-center justify-between">
+            <h2 className="font-semibold">Refacciones y materiales usados</h2>
+            {bloqueado && <span className="pill pill-gray">🔒 Bloqueado (reparada/entregada)</span>}
+          </div>
+          {bloqueado && <p className="mb-2 text-xs text-amber-600">La orden ya está reparada/entregada. Solo un administrador puede editar las partidas.</p>}
           {(orden.consumos || []).length > 0 ? (
             <table className="w-full mb-3">
-              <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Producto</th><th className="py-1 text-right">Cant.</th><th className="py-1 text-right">P. unit</th><th className="py-1 text-right">Importe</th></tr></thead>
+              <thead className="text-left text-xs text-slate-500"><tr><th className="py-1">Producto</th><th className="py-1 text-right">Cant.</th><th className="py-1 text-right">P. unit</th><th className="py-1 text-right">Importe</th><th></th></tr></thead>
               <tbody>
                 {orden.consumos.map((c: any) => (
                   <tr key={c.id} className="border-t">
-                    <td className="py-1">{c.producto?.nombre ?? `#${c.productoId}`}</td>
+                    <td className="py-1">{c.producto?.nombre ?? `#${c.productoId}`}{c.producto?.tipo === 'SERVICIO' && <span className="ml-1 text-xs text-slate-400">(servicio)</span>}</td>
                     <td className="py-1 text-right">{Number(c.cantidad)}</td>
-                    <td className="py-1 text-right">${Number(c.precioUnit).toFixed(2)}</td>
+                    <td className="py-1 text-right">
+                      {bloqueado ? `$${Number(c.precioUnit).toFixed(2)}` : (
+                        <span className="inline-flex items-center gap-0.5">$
+                          <input type="number" min={0} step="0.01" defaultValue={Number(c.precioUnit)} className="w-24 text-right"
+                            onBlur={(e) => { const v = Number(e.target.value); if (v !== Number(c.precioUnit)) guardarPrecioConsumo(c.id, v); }}
+                            onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
+                        </span>
+                      )}
+                    </td>
                     <td className="py-1 text-right">${(Number(c.cantidad) * Number(c.precioUnit)).toFixed(2)}</td>
+                    <td className="py-1 text-right">{!bloqueado && <button onClick={() => eliminarConsumo(c.id)} title="Eliminar" className="text-red-500 hover:text-red-700">✕</button>}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           ) : <p className="text-slate-400 mb-3">Sin refacciones consumidas.</p>}
-          <div className="relative">
-            <input className="w-full border rounded px-2 py-1" placeholder="Buscar refaccion por nombre o SKU para consumir..." value={q} onChange={(e) => setQ(e.target.value)} />
-            {prods.length > 0 && (
-              <ul className="border rounded mt-1 max-h-40 overflow-y-auto">
-                {prods.map((p) => (
-                  <li key={p.id} onClick={() => agregarRefaccion(p.id)} className="px-2 py-1 hover:bg-slate-100 cursor-pointer flex justify-between">
-                    <span>{p.nombre} <span className="text-xs text-slate-400">({p.sku})</span></span>
-                    <span className="text-xs text-slate-500">stock {Number(p.disponible)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+          {!bloqueado && (
+            <div className="relative">
+              <input placeholder="Buscar refacción o servicio por nombre o SKU para agregar..." value={q} onChange={(e) => setQ(e.target.value)} />
+              {prods.length > 0 && (
+                <ul className="mt-1 max-h-40 overflow-y-auto rounded-lg border border-slate-200">
+                  {prods.map((p) => (
+                    <li key={p.id} onClick={() => agregarRefaccion(p.id)} className="flex cursor-pointer justify-between px-2 py-1 hover:bg-slate-100">
+                      <span>{p.nombre} <span className="text-xs text-slate-400">({p.sku})</span></span>
+                      <span className="text-xs text-slate-500">stock {Number(p.disponible)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Cobro en POS (después de refacciones) */}

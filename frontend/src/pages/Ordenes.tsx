@@ -33,6 +33,18 @@ export default function Ordenes() {
   const [cli, setCli] = useState<any>({ clienteId: '', nuevoCliente: false, clienteNombre: '', clienteTel: '', clienteTipo: 'MOSTRADOR' });
   const [recibidoPorId, setRecibidoPorId] = useState('');
   const [tecnicoId, setTecnicoId] = useState('');
+  // Búsqueda por número de serie (mitad izquierda del alta)
+  const [serieQ, setSerieQ] = useState('');
+  const [serieResultados, setSerieResultados] = useState<any[]>([]);
+  const [serieBuscado, setSerieBuscado] = useState(false);
+  // Autocomplete de cliente (mitad derecha)
+  const [cliQuery, setCliQuery] = useState('');
+  const [cliSugerencias, setCliSugerencias] = useState<any[]>([]);
+  const [cliOpen, setCliOpen] = useState(false);
+  // Quien entrega el equipo (si no es el cliente registrado)
+  const [entregaOtro, setEntregaOtro] = useState(false);
+  const [entregaNombre, setEntregaNombre] = useState('');
+  const [entregaTelefono, setEntregaTelefono] = useState('');
   // Varios equipos -> una orden por cada uno
   const [items, setItems] = useState<any[]>([ITEM_VACIO()]);
   // Anticipo del lote (se deja apartado al recibir)
@@ -69,6 +81,42 @@ export default function Ordenes() {
     if (on && !anticipoMonto) setAnticipoMonto(String(sumaDiagnosticos || ''));
   }
 
+  // Autocomplete de cliente: busca en el servidor mientras se escribe.
+  useEffect(() => {
+    if (cli.clienteId || cli.nuevoCliente) return;
+    const t = cliQuery.trim();
+    if (!t) { setCliSugerencias([]); return; }
+    const id = setTimeout(() => {
+      api.get('/clientes', { params: { q: t } }).then((r) => { setCliSugerencias(r.data.slice(0, 8)); setCliOpen(true); }).catch(() => {});
+    }, 200);
+    return () => clearTimeout(id);
+  }, [cliQuery, cli.clienteId, cli.nuevoCliente]);
+
+  function elegirCliente(c: any) {
+    setCli({ clienteId: String(c.id), nuevoCliente: false, clienteNombre: c.nombre, clienteTel: c.telefono ?? '', clienteTipo: c.tipo });
+    setCliQuery(c.nombre); setCliOpen(false); setCliSugerencias([]);
+  }
+
+  // Buscar órdenes previas por número de serie del equipo.
+  async function buscarSerie() {
+    const t = serieQ.trim();
+    if (!t) { setSerieResultados([]); setSerieBuscado(false); return; }
+    try {
+      const { data } = await api.get('/ordenes', { params: { q: t } });
+      // Solo las que realmente coinciden por N/S del equipo.
+      const match = (data as any[]).filter((o) => (o.equipo?.numeroSerie || '').toLowerCase() === t.toLowerCase());
+      setSerieResultados(match); setSerieBuscado(true);
+    } catch { setSerieResultados([]); setSerieBuscado(true); }
+  }
+
+  // Al elegir una orden encontrada: pinta su cliente y su equipo en el alta.
+  function usarEquipoDeOrden(o: any) {
+    if (o.cliente) setCli({ clienteId: String(o.cliente.id), nuevoCliente: false, clienteNombre: o.cliente.nombre, clienteTel: o.cliente.telefono ?? '', clienteTipo: o.cliente.tipo });
+    if (o.cliente) setCliQuery(o.cliente.nombre);
+    if (o.equipo) setItems((its) => its.map((it, idx) => idx === 0 ? { ...it, nuevo: false, equipoId: String(o.equipo.id), eqTipo: o.equipo.tipo, eqMarca: o.equipo.marca ?? '', eqModelo: o.equipo.modelo ?? '', eqSerie: o.equipo.numeroSerie ?? '' } : it));
+    setMsg(`Equipo y cliente de la orden ${o.folio} cargados. Captura la falla para crear la nueva orden.`);
+  }
+
   // Al elegir cliente existente, cargar SUS equipos (relación cliente→equipos).
   useEffect(() => {
     if (cli.clienteId && !cli.nuevoCliente) {
@@ -84,7 +132,7 @@ export default function Ordenes() {
 
   const abrir = (id: number) => api.get(`/ordenes/${id}`).then((r) => { setDetalle(r.data); setMsg(''); }).catch(() => {});
   const setItem = (i: number, patch: any) => setItems((its) => its.map((it, idx) => idx === i ? { ...it, ...patch } : it));
-  function resetForm() { setCli({ clienteId: '', nuevoCliente: false, clienteNombre: '', clienteTel: '', clienteTipo: 'MOSTRADOR' }); setRecibidoPorId(''); setTecnicoId(''); setItems([ITEM_VACIO()]); setDejaAnticipo(false); setAnticipoForma('EFECTIVO'); setAnticipoMonto(''); }
+  function resetForm() { setCli({ clienteId: '', nuevoCliente: false, clienteNombre: '', clienteTel: '', clienteTipo: 'MOSTRADOR' }); setRecibidoPorId(''); setTecnicoId(''); setItems([ITEM_VACIO()]); setDejaAnticipo(false); setAnticipoForma('EFECTIVO'); setAnticipoMonto(''); setSerieQ(''); setSerieResultados([]); setSerieBuscado(false); setCliQuery(''); setCliSugerencias([]); setCliOpen(false); setEntregaOtro(false); setEntregaNombre(''); setEntregaTelefono(''); }
 
   async function guardar() {
     if (guardando) return;
@@ -129,6 +177,8 @@ export default function Ordenes() {
           tecnicoId: tecnicoId ? Number(tecnicoId) : undefined, recibidoPorId: recibidoPorId ? Number(recibidoPorId) : undefined,
           diagnostico: it.diagnostico || undefined, costoDiagnostico: Number(it.costoDiagnostico) || 0,
           anticipo: parte, anticipoForma,
+          entregaNombre: entregaOtro && entregaNombre.trim() ? entregaNombre.trim() : undefined,
+          entregaTelefono: entregaOtro && entregaTelefono.trim() ? entregaTelefono.trim() : undefined,
         });
         creadas.push(orden);
       }
@@ -221,38 +271,95 @@ export default function Ordenes() {
         <div className="card mb-6 text-sm">
           <h2 className="mb-3 font-semibold text-slate-800">Recepción de equipos</h2>
 
-          {/* CLIENTE (una sola vez) */}
-          <div className="grid md:grid-cols-3 gap-4 pb-4 border-b">
-            <div className="md:col-span-2">
-              <div className="font-medium mb-1">Cliente</div>
-              {!cli.nuevoCliente ? (<>
-                <select value={cli.clienteId} onChange={(e) => setCli({ ...cli, clienteId: e.target.value })} className="w-full border rounded px-2 py-1">
-                  <option value="">Selecciona un cliente...</option>
-                  {clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}{c.telefono ? ` · ${c.telefono}` : ''}</option>)}
-                </select>
-                <button onClick={() => setCli({ ...cli, nuevoCliente: true, clienteId: '' })} className="text-primary-600 text-xs mt-1">+ Cliente nuevo</button>
-              </>) : (<div className="grid grid-cols-2 gap-2">
-                <input className="border rounded px-2 py-1" placeholder="Nombre del cliente" value={cli.clienteNombre} onChange={(e) => setCli({ ...cli, clienteNombre: e.target.value })} />
-                <input className="border rounded px-2 py-1" placeholder="Teléfono" value={cli.clienteTel} onChange={(e) => setCli({ ...cli, clienteTel: e.target.value })} />
-                <select value={cli.clienteTipo} onChange={(e) => setCli({ ...cli, clienteTipo: e.target.value })} className="border rounded px-2 py-1 col-span-2"><option value="MOSTRADOR">Mostrador</option><option value="EMPRESA">Empresa</option><option value="GARANTIA_EPSON">Garantía EPSON</option></select>
-                <button onClick={() => setCli({ ...cli, nuevoCliente: false })} className="text-slate-500 text-xs col-span-2 text-left">usar cliente existente</button>
-              </div>)}
+          {/* BÚSQUEDA INICIAL: por N/S (izquierda) · por cliente (derecha) */}
+          <div className="grid gap-4 border-b pb-5 md:grid-cols-2">
+            {/* IZQUIERDA — buscar equipo por número de serie */}
+            <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100">
+              <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">1 · Buscar equipo por número de serie</div>
+              <div className="flex gap-2">
+                <input value={serieQ} onChange={(e) => setSerieQ(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && buscarSerie()} placeholder="Número de serie del equipo" />
+                <button onClick={buscarSerie} className="btn-ghost whitespace-nowrap px-3">Buscar</button>
+              </div>
+              {serieBuscado && (serieResultados.length > 0 ? (
+                <div className="mt-3">
+                  <p className="mb-1 text-xs text-slate-600">{serieResultados.length} orden(es) previa(s) con este equipo. Clic para ver su estatus.</p>
+                  <ul className="max-h-44 divide-y divide-slate-200 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                    {serieResultados.map((o) => (
+                      <li key={o.id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-sm">
+                        <button onClick={() => abrir(o.id)} className="folio-link">#{o.folio}</button>
+                        <span className={`pill ${pillEstatus(o.estatus)}`}>{ESTATUS_LABEL[o.estatus] ?? o.estatus}</span>
+                        <span className="ml-auto text-xs text-slate-400">{o.recibidaEn ? new Date(o.recibidaEn).toLocaleDateString('es-MX') : ''}</span>
+                      </li>
+                    ))}
+                  </ul>
+                  <button onClick={() => usarEquipoDeOrden(serieResultados[0])} className="btn-primary mt-2 text-xs">Usar este equipo y cliente ↓</button>
+                </div>
+              ) : (
+                <p className="mt-3 text-xs text-amber-600">Sin órdenes previas con ese N/S. Registra el cliente a la derecha y captura el equipo como nuevo abajo.</p>
+              ))}
             </div>
-            <div className="grid grid-cols-1 gap-2">
-              <div>
-                <div className="font-medium mb-1">Recibe</div>
-                <select value={recibidoPorId} onChange={(e) => setRecibidoPorId(e.target.value)} className="w-full border rounded px-2 py-1">
-                  <option value="">Selecciona técnico…</option>
-                  {tecnicos.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
-                </select>
+
+            {/* DERECHA — cliente (autocomplete) + recibe/técnico */}
+            <div>
+              <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">2 · Cliente</div>
+              {!cli.nuevoCliente ? (
+                <div className="relative">
+                  <input
+                    value={cli.clienteId ? cli.clienteNombre : cliQuery}
+                    onChange={(e) => { setCli({ clienteId: '', nuevoCliente: false, clienteNombre: '', clienteTel: '', clienteTipo: 'MOSTRADOR' }); setCliQuery(e.target.value); }}
+                    onFocus={() => { if (cliSugerencias.length) setCliOpen(true); }}
+                    placeholder="Escribe el nombre o teléfono del cliente…" autoComplete="off" />
+                  {cli.clienteId && <span className="mt-1 inline-block text-xs text-emerald-600">✓ Cliente seleccionado{cli.clienteTel ? ` · ${cli.clienteTel}` : ''}</span>}
+                  {cliOpen && !cli.clienteId && cliSugerencias.length > 0 && (
+                    <ul className="absolute z-20 mt-1 max-h-56 w-full overflow-y-auto rounded-lg border border-slate-200 bg-white shadow-card-lg">
+                      {cliSugerencias.map((c) => (
+                        <li key={c.id} onClick={() => elegirCliente(c)} className="cursor-pointer px-3 py-2 text-sm hover:bg-slate-100">
+                          <span className="font-medium text-slate-800">{c.nombre}</span>
+                          {c.telefono && <span className="text-xs text-slate-400"> · {c.telefono}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {!cli.clienteId && cliQuery.trim() && cliOpen && cliSugerencias.length === 0 && (
+                    <p className="mt-1 text-xs text-slate-400">Sin coincidencias.</p>
+                  )}
+                  <button onClick={() => { setCli({ clienteId: '', nuevoCliente: true, clienteNombre: cliQuery, clienteTel: '', clienteTipo: 'MOSTRADOR' }); setCliOpen(false); }} className="mt-1 block text-xs text-primary-600">+ Crear cliente nuevo</button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <input className="col-span-2" placeholder="Nombre del cliente" value={cli.clienteNombre} onChange={(e) => setCli({ ...cli, clienteNombre: e.target.value })} />
+                  <input placeholder="Teléfono" value={cli.clienteTel} onChange={(e) => setCli({ ...cli, clienteTel: e.target.value })} />
+                  <select value={cli.clienteTipo} onChange={(e) => setCli({ ...cli, clienteTipo: e.target.value })}><option value="MOSTRADOR">Mostrador</option><option value="EMPRESA">Empresa</option><option value="GARANTIA_EPSON">Garantía EPSON</option></select>
+                  <button onClick={() => { setCli({ clienteId: '', nuevoCliente: false, clienteNombre: '', clienteTel: '', clienteTipo: 'MOSTRADOR' }); setCliQuery(''); }} className="col-span-2 text-left text-xs text-slate-500">← usar cliente existente</button>
+                </div>
+              )}
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <label className="block"><span className="lbl">Recibe</span>
+                  <select value={recibidoPorId} onChange={(e) => setRecibidoPorId(e.target.value)}>
+                    <option value="">Selecciona técnico…</option>
+                    {tecnicos.map((t) => <option key={t.id} value={t.id}>{t.nombre}</option>)}
+                  </select>
+                </label>
+                <label className="block"><span className="lbl">Técnico asignado</span>
+                  <select value={tecnicoId} onChange={(e) => setTecnicoId(e.target.value)}>
+                    <option value="">Sin asignar</option>
+                    {tecnicos.map((t) => <option key={t.id} value={t.id}>{tecOpt(t)}</option>)}
+                  </select>
+                </label>
               </div>
-              <div>
-                <div className="font-medium mb-1">Técnico asignado</div>
-                <select value={tecnicoId} onChange={(e) => setTecnicoId(e.target.value)} className="w-full border rounded px-2 py-1">
-                  <option value="">Sin asignar</option>
-                  {tecnicos.map((t) => <option key={t.id} value={t.id}>{tecOpt(t)}</option>)}
-                </select>
-              </div>
+
+              {/* Quien entrega el equipo (si no es el cliente) */}
+              <label className="mt-3 flex items-center gap-2 text-sm text-slate-700">
+                <input type="checkbox" checked={entregaOtro} onChange={(e) => setEntregaOtro(e.target.checked)} />
+                Quien entrega el equipo no es el cliente registrado
+              </label>
+              {entregaOtro && (
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <input placeholder="Nombre de quien entrega" value={entregaNombre} onChange={(e) => setEntregaNombre(e.target.value)} />
+                  <input placeholder="Teléfono" value={entregaTelefono} onChange={(e) => setEntregaTelefono(e.target.value)} />
+                </div>
+              )}
             </div>
           </div>
 
@@ -370,7 +477,7 @@ export default function Ordenes() {
         <table className="tbl">
           <thead>
             <tr>
-              <th>Folio</th><th>Cliente</th><th>Equipo / Modelo</th><th>Técnico</th><th>Estado</th><th>Fecha recepción</th>
+              <th>Folio</th><th>Cliente</th><th>Equipo / Modelo</th><th>Técnico</th><th>Estado</th><th className="text-right">Saldo</th><th>Fecha recepción</th>
             </tr>
           </thead>
           <tbody>
@@ -389,10 +496,11 @@ export default function Ordenes() {
                   {o.recibidoPor?.nombre && <div className="text-xs text-slate-400">Recibió: {o.recibidoPor.nombre}</div>}
                 </td>
                 <td><span className={`pill ${pillEstatus(o.estatus)}`}>{ESTATUS_LABEL[o.estatus] ?? o.estatus}</span></td>
+                <td className={`text-right font-semibold ${Number(o.saldo) > 0 ? 'text-orange-600' : 'text-slate-400'}`}>${Number(o.saldo ?? 0).toFixed(2)}{o.cobrada && Number(o.saldo) === 0 ? <span className="ml-1 text-xs font-normal text-emerald-600">✓</span> : null}</td>
                 <td className="text-slate-500">{o.recibidaEn ? new Date(o.recibidaEn).toLocaleDateString('es-MX', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</td>
               </tr>
             ))}
-            {ordenesFiltradas.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">Sin órdenes</td></tr>}
+            {ordenesFiltradas.length === 0 && <tr><td colSpan={7} className="px-4 py-8 text-center text-slate-400">Sin órdenes</td></tr>}
           </tbody>
         </table>
       </div>

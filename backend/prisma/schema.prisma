@@ -532,6 +532,9 @@ model OrdenTrabajo {
   fallaReportada String
   estadoFisico   String?
   accesorios     String?
+  // quien entrega fisicamente el equipo, si no es el cliente registrado
+  entregaNombre   String?
+  entregaTelefono String?
   fotos          Json?       // urls
   qrToken        String      @unique  // para portal publico y etiqueta QR
 

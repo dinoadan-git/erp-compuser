@@ -78,6 +78,9 @@ const recepcionSchema = z.object({
   tecnicoId: z.coerce.number().optional(),
   recibidoPorId: z.coerce.number().optional(),
   prometidaEn: z.coerce.date().optional(),
+  // quien entrega el equipo, si no es el cliente registrado
+  entregaNombre: z.string().optional(),
+  entregaTelefono: z.string().optional(),
   // diagnostico / anticipo capturados en recepcion
   diagnostico: z.string().optional(),
   costoDiagnostico: z.coerce.number().min(0).default(200),
@@ -134,11 +137,37 @@ ordenesRouter.get('/', async (req, res, next) => {
           { equipo: { modelo: { contains: texto, mode: 'insensitive' } } },
         ] } : {}),
       },
-      include: { cliente: true, equipo: true, tecnico: { select: { id: true, nombre: true } }, recibidoPor: { select: { id: true, nombre: true } } },
+      include: {
+        cliente: true, equipo: true,
+        tecnico: { select: { id: true, nombre: true } },
+        recibidoPor: { select: { id: true, nombre: true } },
+        consumos: { select: { cantidad: true, precioUnit: true } },
+        venta: { select: { total: true, pagos: { select: { monto: true } } } },
+      },
       orderBy: { recibidaEn: 'desc' },
       take: 500,
     });
-    res.json(ordenes);
+    // Saldo pendiente por orden: si ya hay venta, total - pagado; si no, el
+    // importe estimado (refacciones + mano de obra/diagnóstico, IVA incl.) menos
+    // el anticipo. Las órdenes canceladas no deben saldo.
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    const conSaldo = ordenes.map((o) => {
+      let saldo = 0;
+      if (o.estatus !== 'CANCELADO') {
+        if (o.venta) {
+          const pagado = o.venta.pagos.reduce((s, p) => s + Number(p.monto), 0);
+          saldo = Math.max(0, r2(Number(o.venta.total) - pagado));
+        } else {
+          const parts = o.consumos.reduce((s, c) => s + Number(c.cantidad) * Number(c.precioUnit), 0);
+          const labor = Number(o.cotizacionTotal) > 0 ? Number(o.cotizacionTotal) : Number(o.costoDiagnostico) || 0;
+          const estTotal = r2((parts + labor) * 1.16);
+          saldo = Math.max(0, r2(estTotal - Number(o.anticipo)));
+        }
+      }
+      const { consumos, venta, ...rest } = o as any;
+      return { ...rest, cobrada: !!venta, saldo };
+    });
+    res.json(conSaldo);
   } catch (e) { next(e); }
 });
 

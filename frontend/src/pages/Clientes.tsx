@@ -7,6 +7,7 @@ export default function Clientes() {
   const [showForm, setShowForm] = useState(false);
   const [msg, setMsg] = useState('');
   const [showNC, setShowNC] = useState(false);
+  const [editId, setEditId] = useState<number | null>(null);
   const vacio = { nombre: '', tipo: 'MOSTRADOR', telefono: '', email: '', notas: '', facturar: false, cpFiscal: '', rfc: '', regimenFiscal: '', usoCfdi: '' };
   const [f, setF] = useState<any>(vacio);
 
@@ -110,7 +111,7 @@ export default function Clientes() {
       <div className="card p-0 overflow-hidden">
         <table className="tbl">
           <thead>
-            <tr><th>Nombre</th><th>Teléfono</th><th>Tipo</th><th>RFC</th><th className="text-right">Saldo</th></tr>
+            <tr><th>Nombre</th><th>Teléfono</th><th>Tipo</th><th>RFC</th><th className="text-right">Saldo</th><th></th></tr>
           </thead>
           <tbody>
             {clientes.map((c) => (
@@ -120,11 +121,104 @@ export default function Clientes() {
                 <td><span className={tipoPill(c.tipo)}>{c.tipo === 'GARANTIA_EPSON' ? 'Garantía EPSON' : c.tipo.charAt(0) + c.tipo.slice(1).toLowerCase()}</span></td>
                 <td>{c.rfc ?? '—'}</td>
                 <td className={`text-right font-semibold ${Number(c.saldo) > 0 ? 'text-orange-600' : 'text-slate-500'}`}>${Number(c.saldo).toFixed(2)}</td>
+                <td className="text-right"><button onClick={() => { setEditId(c.id); setMsg(''); }} className="text-sm font-medium text-primary-600 hover:text-primary-700">Editar</button></td>
               </tr>
             ))}
-            {clientes.length === 0 && <tr><td colSpan={5} className="px-4 py-8 text-center text-slate-400">Sin clientes</td></tr>}
+            {clientes.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">Sin clientes</td></tr>}
           </tbody>
         </table>
+      </div>
+
+      {editId != null && <EditarCliente clienteId={editId} onClose={() => setEditId(null)} onSaved={() => { cargar(); }} />}
+    </div>
+  );
+}
+
+// Modal para editar un cliente y gestionar sus equipos (bienes informáticos).
+const TIPOS_EQUIPO = ['Impresora', 'Multifuncional', 'Laptop', 'Computadora de Escritorio', 'Proyector', 'Escáner', 'Servidor', 'Otro'];
+function EditarCliente({ clienteId, onClose, onSaved }: { clienteId: number; onClose: () => void; onSaved: () => void }) {
+  const [c, setC] = useState<any>(null);
+  const [equipos, setEquipos] = useState<any[]>([]);
+  const [msg, setMsg] = useState('');
+  const [eq, setEq] = useState({ tipo: 'Impresora', marca: '', modelo: '', numeroSerie: '' });
+
+  const cargar = () => api.get(`/clientes/${clienteId}`).then((r) => { setC(r.data); setEquipos(r.data.equipos || []); }).catch(() => {});
+  useEffect(() => { cargar(); /* eslint-disable-next-line */ }, [clienteId]);
+
+  async function guardar() {
+    if (!c.nombre?.trim()) { setMsg('El nombre es obligatorio'); return; }
+    try {
+      await api.put(`/clientes/${clienteId}`, {
+        nombre: c.nombre, tipo: c.tipo, telefono: c.telefono || undefined, email: c.email || undefined,
+        rfc: c.rfc || undefined, regimenFiscal: c.regimenFiscal || undefined, usoCfdi: c.usoCfdi || undefined,
+        cpFiscal: c.cpFiscal || undefined, notas: c.notas || undefined,
+      });
+      setMsg('Cliente actualizado'); onSaved();
+    } catch (e: any) { setMsg(e?.response?.data?.error ?? 'Error al guardar'); }
+  }
+  async function agregarEquipo() {
+    try {
+      await api.post('/equipos', { clienteId, tipo: eq.tipo, marca: eq.marca || undefined, modelo: eq.modelo || undefined, numeroSerie: eq.numeroSerie || undefined });
+      setEq({ tipo: 'Impresora', marca: '', modelo: '', numeroSerie: '' }); setMsg('Equipo agregado'); cargar();
+    } catch (e: any) { setMsg(e?.response?.data?.error ?? 'Error al agregar el equipo'); }
+  }
+
+  const set = (k: string, v: any) => setC({ ...c, [k]: v });
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div className="card my-8 w-full max-w-2xl" onClick={(e) => e.stopPropagation()}>
+        {!c ? <p className="text-slate-400">Cargando…</p> : (<>
+          <div className="mb-3 flex items-start justify-between">
+            <div>
+              <h2 className="text-lg font-bold">Editar cliente</h2>
+              <p className="text-xs text-slate-500">Datos del cliente y bienes informáticos asignados.</p>
+            </div>
+            <button onClick={onClose} className="text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+          {msg && <div className="mb-3 rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-800">{msg}</div>}
+
+          <div className="grid gap-3 md:grid-cols-3">
+            <label className="block md:col-span-2"><span className="lbl">Nombre / Razón social</span><input value={c.nombre ?? ''} onChange={(e) => set('nombre', e.target.value)} /></label>
+            <label className="block"><span className="lbl">Tipo</span>
+              <select value={c.tipo} onChange={(e) => set('tipo', e.target.value)}><option value="MOSTRADOR">Mostrador</option><option value="EMPRESA">Empresa</option><option value="GARANTIA_EPSON">Garantía EPSON</option></select>
+            </label>
+            <label className="block"><span className="lbl">Teléfono</span><input value={c.telefono ?? ''} onChange={(e) => set('telefono', e.target.value)} /></label>
+            <label className="block"><span className="lbl">Correo</span><input value={c.email ?? ''} onChange={(e) => set('email', e.target.value)} /></label>
+            <label className="block"><span className="lbl">RFC</span><input value={c.rfc ?? ''} onChange={(e) => set('rfc', e.target.value.toUpperCase())} /></label>
+            <label className="block"><span className="lbl">Régimen fiscal</span><input value={c.regimenFiscal ?? ''} onChange={(e) => set('regimenFiscal', e.target.value)} placeholder="601, 612…" /></label>
+            <label className="block"><span className="lbl">Uso CFDI</span><input value={c.usoCfdi ?? ''} onChange={(e) => set('usoCfdi', e.target.value.toUpperCase())} placeholder="G03, P01…" /></label>
+            <label className="block"><span className="lbl">CP fiscal</span><input value={c.cpFiscal ?? ''} onChange={(e) => set('cpFiscal', e.target.value)} /></label>
+          </div>
+          <div className="mt-4 flex justify-end"><button onClick={guardar} className="btn-primary">Guardar cambios</button></div>
+
+          {/* Equipos / bienes informáticos */}
+          <div className="mt-6 border-t border-slate-200 pt-4">
+            <h3 className="mb-2 font-semibold text-slate-800">Equipos asignados <span className="text-sm font-normal text-slate-400">({equipos.length})</span></h3>
+            {equipos.length > 0 ? (
+              <div className="mb-3 overflow-x-auto">
+                <table className="tbl min-w-[480px]">
+                  <thead><tr><th>Tipo</th><th>Marca</th><th>Modelo</th><th>N/S</th></tr></thead>
+                  <tbody>
+                    {equipos.map((e) => (
+                      <tr key={e.id}><td>{e.tipo}</td><td>{e.marca ?? '—'}</td><td>{e.modelo ?? '—'}</td><td className="font-mono text-xs">{e.numeroSerie ?? '—'}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : <p className="mb-3 text-sm text-slate-400">Este cliente aún no tiene equipos registrados.</p>}
+
+            <div className="rounded-xl bg-slate-50 p-3 ring-1 ring-slate-100">
+              <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Agregar equipo (bien informático)</div>
+              <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                <select value={eq.tipo} onChange={(e) => setEq({ ...eq, tipo: e.target.value })}>{TIPOS_EQUIPO.map((t) => <option key={t} value={t}>{t}</option>)}</select>
+                <input placeholder="Marca" value={eq.marca} onChange={(e) => setEq({ ...eq, marca: e.target.value })} />
+                <input placeholder="Modelo" value={eq.modelo} onChange={(e) => setEq({ ...eq, modelo: e.target.value })} />
+                <input placeholder="No. de serie" value={eq.numeroSerie} onChange={(e) => setEq({ ...eq, numeroSerie: e.target.value })} />
+              </div>
+              <div className="mt-2 flex justify-end"><button onClick={agregarEquipo} className="btn-success px-3 py-1.5 text-sm">+ Agregar equipo</button></div>
+            </div>
+          </div>
+        </>)}
       </div>
     </div>
   );

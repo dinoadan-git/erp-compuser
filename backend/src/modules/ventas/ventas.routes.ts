@@ -74,10 +74,13 @@ ventasRouter.post('/caja/abrir', requireRole('CAJERO', 'RECEPCION'), async (req,
 
 ventasRouter.post('/caja/retiro', requireRole('CAJERO', 'RECEPCION'), async (req, res, next) => {
   try {
-    const { monto } = z.object({ monto: z.coerce.number().positive() }).parse(req.body);
+    const { monto, nota } = z.object({ monto: z.coerce.number().positive(), nota: z.string().optional() }).parse(req.body);
     const corte = await corteAbierto(req.user!.id);
     if (!corte) return res.status(409).json({ error: 'No hay caja abierta' });
-    const upd = await prisma.corteCaja.update({ where: { id: corte.id }, data: { retiros: { increment: monto } } });
+    const upd = await prisma.$transaction(async (tx) => {
+      await tx.movimientoCaja.create({ data: { corteCajaId: corte.id, tipo: 'RETIRO', monto, nota, usuarioId: req.user!.id } });
+      return tx.corteCaja.update({ where: { id: corte.id }, data: { retiros: { increment: monto } } });
+    });
     res.json(upd);
   } catch (e) { next(e); }
 });
@@ -85,11 +88,70 @@ ventasRouter.post('/caja/retiro', requireRole('CAJERO', 'RECEPCION'), async (req
 // Abono / ingreso de efectivo a la caja (lo contrario de un retiro).
 ventasRouter.post('/caja/ingreso', requireRole('CAJERO', 'RECEPCION'), async (req, res, next) => {
   try {
-    const { monto } = z.object({ monto: z.coerce.number().positive() }).parse(req.body);
+    const { monto, nota } = z.object({ monto: z.coerce.number().positive(), nota: z.string().optional() }).parse(req.body);
     const corte = await corteAbierto(req.user!.id);
     if (!corte) return res.status(409).json({ error: 'No hay caja abierta' });
-    const upd = await prisma.corteCaja.update({ where: { id: corte.id }, data: { ingresos: { increment: monto } } });
+    const upd = await prisma.$transaction(async (tx) => {
+      await tx.movimientoCaja.create({ data: { corteCajaId: corte.id, tipo: 'INGRESO', monto, nota, usuarioId: req.user!.id } });
+      return tx.corteCaja.update({ where: { id: corte.id }, data: { ingresos: { increment: monto } } });
+    });
     res.json(upd);
+  } catch (e) { next(e); }
+});
+
+// Desglose de un corte: las órdenes/ventas/movimientos individuales que
+// componen cada concepto del cálculo de caja.
+ventasRouter.get('/caja/:id/desglose', async (req, res, next) => {
+  try {
+    const corteId = Number(req.params.id);
+    const corte = await prisma.corteCaja.findUnique({ where: { id: corteId } });
+    if (!corte) return res.status(404).json({ error: 'Corte no encontrado' });
+
+    const pagos = await prisma.pagoVenta.findMany({
+      where: { venta: { corteCajaId: corteId } },
+      select: { monto: true, forma: true, fecha: true, venta: { select: { id: true, folio: true, tipo: true, total: true, cliente: { select: { nombre: true } } } } },
+      orderBy: { fecha: 'asc' },
+    });
+    const anticiposRaw = await prisma.anticipoOrden.findMany({
+      where: { corteCajaId: corteId },
+      select: { monto: true, forma: true, creadoEn: true, orden: { select: { id: true, folio: true, cliente: { select: { nombre: true } } } } },
+      orderBy: { creadoEn: 'asc' },
+    });
+    const movs = await prisma.movimientoCaja.findMany({
+      where: { corteCajaId: corteId },
+      select: { id: true, tipo: true, monto: true, nota: true, creadoEn: true, usuario: { select: { nombre: true } } },
+      orderBy: { creadoEn: 'asc' },
+    });
+
+    const ventaItems = (forma: string) => pagos.filter((p) => p.forma === forma).map((p) => ({
+      kind: 'venta', id: p.venta?.id, folio: p.venta?.folio, cliente: p.venta?.cliente?.nombre ?? 'Mostrador',
+      monto: Number(p.monto), fecha: p.fecha,
+    }));
+    const efectivo = ventaItems('EFECTIVO');
+    const tarjeta = ventaItems('TARJETA');
+    const transferencia = ventaItems('TRANSFERENCIA');
+    const anticipos = anticiposRaw.map((a) => ({
+      kind: 'orden', id: a.orden?.id, folio: a.orden?.folio, cliente: a.orden?.cliente?.nombre ?? '—',
+      monto: Number(a.monto), forma: a.forma, fecha: a.creadoEn,
+    }));
+    const abonos = movs.filter((m) => m.tipo === 'INGRESO').map((m) => ({ kind: 'movimiento', id: m.id, monto: Number(m.monto), nota: m.nota, usuario: m.usuario?.nombre ?? '—', fecha: m.creadoEn }));
+    const retiros = movs.filter((m) => m.tipo === 'RETIRO').map((m) => ({ kind: 'movimiento', id: m.id, monto: Number(m.monto), nota: m.nota, usuario: m.usuario?.nombre ?? '—', fecha: m.creadoEn }));
+    const sum = (arr: { monto: number }[]) => r2(arr.reduce((s, x) => s + x.monto, 0));
+
+    const totEfectivo = sum(efectivo);
+    const totAntEfectivo = r2(anticipos.filter((a) => a.forma === 'EFECTIVO').reduce((s, a) => s + a.monto, 0));
+    const totales = {
+      fondo: Number(corte.fondoApertura),
+      efectivo: totEfectivo,
+      tarjeta: sum(tarjeta),
+      transferencia: sum(transferencia),
+      anticipos: sum(anticipos),
+      anticiposEfectivo: totAntEfectivo,
+      abonos: sum(abonos),
+      retiros: sum(retiros),
+      esperadoEfectivo: r2(Number(corte.fondoApertura) + totEfectivo + totAntEfectivo + Number(corte.ingresos) - Number(corte.retiros)),
+    };
+    res.json({ efectivo, tarjeta, transferencia, anticipos, abonos, retiros, totales });
   } catch (e) { next(e); }
 });
 

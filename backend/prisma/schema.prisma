@@ -160,6 +160,7 @@ model Usuario {
   ventas           Venta[]
   cortes           CorteCaja[]
   anticiposRecibidos AnticipoOrden[]
+  movimientosCaja  MovimientoCaja[]
   auditorias       Auditoria[]
 }
 
@@ -507,6 +508,23 @@ model CorteCaja {
 
   ventas        Venta[]
   anticipos     AnticipoOrden[]
+  movimientos   MovimientoCaja[]
+}
+
+// Movimiento manual de efectivo en caja (abono/ingreso o retiro), registrado
+// individualmente para poder listar el desglose del corte.
+model MovimientoCaja {
+  id          Int       @id @default(autoincrement())
+  corteCajaId Int
+  corteCaja   CorteCaja @relation(fields: [corteCajaId], references: [id], onDelete: Cascade)
+  tipo        String    // INGRESO | RETIRO
+  monto       Decimal   @db.Decimal(14, 2)
+  nota        String?
+  usuarioId   Int?
+  usuario     Usuario?  @relation(fields: [usuarioId], references: [id])
+  creadoEn    DateTime  @default(now())
+
+  @@index([corteCajaId])
 }
 
 // ---------------------------------------------------------------------------

@@ -194,7 +194,9 @@ const itemSchema = z.object({
 const ventaSchema = z.object({
   tipo: z.enum(['TICKET', 'FACTURA', 'COTIZACION', 'APARTADO']).default('TICKET'),
   clienteId: z.coerce.number().optional(),
-  cobrarIva: z.boolean().default(true),
+  // "Requiere factura": agrega/desglosa IVA (en físicos ya va incluido).
+  requiereFactura: z.boolean().optional(),
+  cobrarIva: z.boolean().optional(), // alias retrocompatible
   items: z.array(itemSchema).min(1),
   pagos: z.array(z.object({
     forma: z.enum(['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'CREDITO', 'MIXTO']),
@@ -207,20 +209,30 @@ ventasRouter.post('/', async (req, res, next) => {
   try {
     const body = ventaSchema.parse(req.body);
 
-    // Resolver tasa de IVA faltante desde el producto.
     const productos = await prisma.producto.findMany({ where: { id: { in: body.items.map((i) => i.productoId) } } });
     const mapProd = new Map(productos.map((p) => [p.id, p]));
-    // Regla: el IVA solo es opcional en efectivo; con tarjeta/transferencia/credito es obligatorio.
-    const soloEfectivo = body.pagos.length > 0 && body.pagos.every((p) => p.forma === 'EFECTIVO');
-    const cobrarIva = soloEfectivo ? body.cobrarIva : true;
-    const items: Required<Pick<ItemVenta, 'cantidad' | 'precioUnit'>> & any = body.items.map((it) => {
+    const requiereFactura = body.requiereFactura ?? body.cobrarIva ?? false;
+    // Físicos (consumible/refacción/equipo): el precio YA incluye IVA; en factura
+    // se desglosa sin cambiar el total. Servicios: precio neto, IVA solo en factura.
+    let subtotal = 0, impuestos = 0;
+    const items = body.items.map((it) => {
       const p = mapProd.get(it.productoId);
       if (!p) throw new Error(`Producto ${it.productoId} no existe`);
-      // Si no se cobra IVA, la tasa de cada partida es 0.
-      return { ...it, tasaIva: cobrarIva ? (it.tasaIva ?? Number(p.tasaIva)) : 0 };
+      const esServicio = p.tipo === 'SERVICIO';
+      const tasa = it.tasaIva ?? Number(p.tasaIva) ?? 16;
+      const bruto = r2(it.cantidad * it.precioUnit - (it.descuento ?? 0));
+      let base: number, ivaM: number, importe: number;
+      if (!esServicio) {
+        if (requiereFactura) { base = r2(bruto / (1 + tasa / 100)); ivaM = r2(bruto - base); } else { base = bruto; ivaM = 0; }
+        importe = bruto;
+      } else {
+        base = bruto; ivaM = requiereFactura ? r2(bruto * tasa / 100) : 0; importe = r2(base + ivaM);
+      }
+      subtotal += base; impuestos += ivaM;
+      return { ...it, tasaIva: requiereFactura ? tasa : 0, importe };
     });
-
-    const totales = calcularTotales(items);
+    subtotal = r2(subtotal); impuestos = r2(impuestos);
+    const totales = { subtotal, impuestos, total: r2(subtotal + impuestos) };
     const pagado = r2(body.pagos.reduce((s, p) => s + p.monto, 0));
 
     // Reglas de pago por tipo de venta.
@@ -254,14 +266,14 @@ ventasRouter.post('/', async (req, res, next) => {
           impuestos: totales.impuestos,
           total: totales.total,
           detalles: {
-            create: items.map((it: any, idx: number) => ({
+            create: items.map((it: any) => ({
               productoId: it.productoId,
               descripcion: it.descripcion ?? mapProd.get(it.productoId)!.nombre,
               cantidad: it.cantidad,
               precioUnit: it.precioUnit,
               descuento: it.descuento ?? 0,
               tasaIva: it.tasaIva,
-              importe: r2(totales.detalles[idx].base + totales.detalles[idx].iva),
+              importe: it.importe,
             })),
           },
           pagos: { create: body.pagos.map((p) => ({ forma: p.forma, monto: p.monto, refPago: p.refPago })) },
@@ -357,36 +369,45 @@ ventasRouter.post('/orden/:ordenId', async (req, res, next) => {
     if (!orden) return res.status(404).json({ error: 'Orden no encontrada' });
     if (orden.venta) return res.status(409).json({ error: 'La orden ya tiene una venta' });
 
-    const { forma, monto, refPago, cobrarIva: reqCobrarIva } = z.object({
+    const body = z.object({
       forma: z.enum(['EFECTIVO', 'TARJETA', 'TRANSFERENCIA', 'CREDITO', 'MIXTO']).default('EFECTIVO'),
       monto: z.coerce.number().min(0).optional(),
       refPago: z.string().optional(),
-      cobrarIva: z.boolean().default(true),
+      // "Requiere factura": solo entonces se desglosa/agrega IVA a los servicios.
+      requiereFactura: z.boolean().optional(),
+      cobrarIva: z.boolean().optional(), // alias retrocompatible
     }).parse(req.body);
-    // El IVA solo es opcional en efectivo; con cualquier otra forma es obligatorio.
-    const cobrarIva = forma === 'EFECTIVO' ? reqCobrarIva : true;
+    const { forma, monto, refPago } = body;
+    const requiereFactura = body.requiereFactura ?? body.cobrarIva ?? false;
 
-    // Partidas: una por refaccion consumida + mano de obra (cotizacion) o diagnostico.
+    // Reglas de IVA:
+    //  - Refacciones / consumibles / equipo: el precio YA incluye IVA. En factura
+    //    se desglosa (base + IVA) sin cambiar el total; en ticket va incluido.
+    //  - Servicios y mano de obra (cotización / diagnóstico): precio NETO. El IVA
+    //    se suma SOLO cuando se requiere factura.
     const detalles: any[] = [];
     let subtotal = 0, impuestos = 0;
+    const addLinea = (productoId: number, descripcion: string, cantidad: number, precioUnit: number, tasa: number, incluyeIva: boolean) => {
+      const bruto = cantidad * precioUnit;
+      let base: number, ivaM: number, importe: number;
+      if (incluyeIva) {
+        if (requiereFactura) { base = r2(bruto / (1 + tasa / 100)); ivaM = r2(bruto - base); } else { base = r2(bruto); ivaM = 0; }
+        importe = r2(bruto);
+      } else {
+        base = r2(bruto); ivaM = requiereFactura ? r2(bruto * tasa / 100) : 0; importe = r2(base + ivaM);
+      }
+      subtotal += base; impuestos += ivaM;
+      detalles.push({ productoId, descripcion, cantidad, precioUnit, tasaIva: requiereFactura ? tasa : 0, importe });
+    };
     for (const c of orden.consumos) {
-      const iva = cobrarIva ? (Number(c.producto.tasaIva) || 16) : 0;
-      const net = Number(c.cantidad) * Number(c.precioUnit);
-      const ivaM = r2(net * iva / 100);
-      subtotal += net; impuestos += ivaM;
-      detalles.push({ productoId: c.productoId, descripcion: c.producto.nombre, cantidad: c.cantidad, precioUnit: c.precioUnit, tasaIva: iva, importe: r2(net + ivaM) });
+      const esServicio = c.producto.tipo === 'SERVICIO';
+      addLinea(c.productoId, c.producto.nombre, Number(c.cantidad), Number(c.precioUnit), Number(c.producto.tasaIva) || 16, !esServicio);
     }
     const servId = await servicioReparacionId();
-    const tIva = cobrarIva ? 16 : 0;
     const labor = Number(orden.cotizacionTotal);
     const diag = Number(orden.costoDiagnostico);
-    if (labor > 0) {
-      const ivaM = r2(labor * tIva / 100); subtotal += labor; impuestos += ivaM;
-      detalles.push({ productoId: servId, descripcion: `Mano de obra y servicio (orden ${orden.folio})`, cantidad: 1, precioUnit: labor, tasaIva: tIva, importe: r2(labor + ivaM) });
-    } else if (diag > 0) {
-      const ivaM = r2(diag * tIva / 100); subtotal += diag; impuestos += ivaM;
-      detalles.push({ productoId: servId, descripcion: `Diagnostico (orden ${orden.folio})`, cantidad: 1, precioUnit: diag, tasaIva: tIva, importe: r2(diag + ivaM) });
-    }
+    if (labor > 0) addLinea(servId, `Mano de obra y servicio (orden ${orden.folio})`, 1, labor, 16, false);
+    else if (diag > 0) addLinea(servId, `Diagnostico (orden ${orden.folio})`, 1, diag, 16, false);
     subtotal = r2(subtotal); impuestos = r2(impuestos);
     const total = r2(subtotal + impuestos);
     if (total <= 0) return res.status(400).json({ error: 'No hay importe a cobrar: captura la cotizacion o consume refacciones.' });
@@ -402,10 +423,10 @@ ventasRouter.post('/orden/:ordenId', async (req, res, next) => {
     if (aCobrar > 0 && requiereCajaAbierta([forma]) && !corte) {
       return res.status(409).json({ error: CAJA_CERRADA_EFECTIVO });
     }
-    const folio = await siguienteFolio('VENTA', 'TK-');
+    const folio = await siguienteFolio('VENTA', requiereFactura ? 'FA-' : 'TK-');
     const venta = await prisma.venta.create({
       data: {
-        folio, tipo: 'TICKET', clienteId: orden.clienteId, cajeroId: req.user!.id, corteCajaId: corte?.id,
+        folio, tipo: requiereFactura ? 'FACTURA' : 'TICKET', clienteId: orden.clienteId, cajeroId: req.user!.id, corteCajaId: corte?.id,
         ordenTrabajoId: ordenId, subtotal, impuestos, total,
         detalles: { create: detalles },
         pagos: { create: aCobrar > 0 ? [{ forma, monto: aCobrar, refPago }] : [] },

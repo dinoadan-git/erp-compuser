@@ -10,6 +10,7 @@ export default function Catalogo() {
   const [marcas, setMarcas] = useState<any[]>([]);
   const [q, setQ] = useState('');
   const [msg, setMsg] = useState('');
+  const [editId, setEditId] = useState<number | null>(null);
 
   const [form, setForm] = useState<any>({ tipo: 'CONSUMIBLE', nombre: '', sku: '', codigoBarras: '', categoriaId: '', marcaId: '', claveProdServSat: '', claveUnidadSat: '', tasaIva: 16, publicarEnTienda: false, precios: { PUBLICO: '', EMPRESA: '', MAYOREO: '' } });
 
@@ -101,6 +102,7 @@ export default function Catalogo() {
                 <td className="px-4 py-2 text-right">${Number(p.precioPublico).toFixed(2)}</td>
                 <td className="px-4 py-2 text-right">{Number(p.disponible)}</td>
                 <td className="px-4 py-2 text-right whitespace-nowrap">
+                  <button onClick={() => { setEditId(p.id); setMsg(''); }} className="text-primary-600 text-xs mr-2 font-medium">Editar</button>
                   {p.tipo !== 'SERVICIO' && <button onClick={() => addCompat(p)} className="text-primary-600 text-xs mr-2">+ Compat.</button>}
                   <button onClick={() => toggleActivo(p, false)} className="text-red-500 text-xs">Desactivar</button>
                 </td>
@@ -109,6 +111,71 @@ export default function Catalogo() {
             {productos.length === 0 && <tr><td colSpan={7} className="px-4 py-6 text-center text-slate-400">Sin productos</td></tr>}
           </tbody>
         </table>
+      </div>
+
+      {editId != null && <EditarProducto id={editId} categorias={categorias} marcas={marcas} onClose={() => setEditId(null)} onSaved={(n) => { setEditId(null); setMsg(`Producto "${n}" actualizado`); cargar(); }} />}
+    </div>
+  );
+}
+
+// Modal para editar un producto / servicio existente.
+function EditarProducto({ id, categorias, marcas, onClose, onSaved }: { id: number; categorias: any[]; marcas: any[]; onClose: () => void; onSaved: (nombre: string) => void }) {
+  const [p, setP] = useState<any>(null);
+  const [msg, setMsg] = useState('');
+  useEffect(() => {
+    api.get(`/catalogo/productos/${id}`).then((r) => {
+      const d = r.data;
+      const precios: any = { PUBLICO: '', EMPRESA: '', MAYOREO: '' };
+      (d.precios || []).forEach((pr: any) => { precios[pr.lista] = String(pr.precio); });
+      setP({ ...d, categoriaId: d.categoriaId ?? '', marcaId: d.marcaId ?? '', tasaIva: String(d.tasaIva ?? 16), precios });
+    }).catch(() => setMsg('No se pudo cargar el producto'));
+  }, [id]);
+
+  async function guardar() {
+    if (!p.nombre?.trim()) { setMsg('El nombre es obligatorio'); return; }
+    const precios = (['PUBLICO', 'EMPRESA', 'MAYOREO'] as const).filter((l) => p.precios[l] !== '').map((l) => ({ lista: l, precio: Number(p.precios[l]) }));
+    try {
+      await api.put(`/catalogo/productos/${id}`, {
+        tipo: p.tipo, nombre: p.nombre, sku: p.sku || undefined, codigoBarras: p.codigoBarras || undefined,
+        categoriaId: p.categoriaId || undefined, marcaId: p.marcaId || undefined,
+        tasaIva: Number(p.tasaIva), publicarEnTienda: !!p.publicarEnTienda, precios,
+      });
+      onSaved(p.nombre);
+    } catch (e: any) { setMsg(e?.response?.data?.error ?? 'Error al guardar'); }
+  }
+  const set = (k: string, v: any) => setP({ ...p, [k]: v });
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 backdrop-blur-sm" onClick={onClose}>
+      <div className="card my-8 w-full max-w-xl" onClick={(e) => e.stopPropagation()}>
+        {!p ? <p className="text-slate-400">{msg || 'Cargando…'}</p> : (<>
+          <div className="mb-3 flex items-start justify-between">
+            <h2 className="text-lg font-bold">Editar producto / servicio</h2>
+            <button onClick={onClose} className="text-slate-400 hover:text-slate-600">✕</button>
+          </div>
+          {msg && <div className="mb-3 rounded-lg bg-primary-50 px-3 py-2 text-sm text-primary-800">{msg}</div>}
+          <div className="grid gap-3 md:grid-cols-2">
+            <label className="block md:col-span-2"><span className="lbl">Nombre</span><input value={p.nombre ?? ''} onChange={(e) => set('nombre', e.target.value)} /></label>
+            <label className="block"><span className="lbl">Tipo</span>
+              <select value={p.tipo} onChange={(e) => set('tipo', e.target.value)}>{TIPOS.map((t) => <option key={t} value={t}>{t}</option>)}</select>
+            </label>
+            <label className="block"><span className="lbl">SKU</span><input value={p.sku ?? ''} onChange={(e) => set('sku', e.target.value)} /></label>
+            <label className="block"><span className="lbl">Categoría</span>
+              <select value={p.categoriaId} onChange={(e) => set('categoriaId', e.target.value)}><option value="">—</option>{categorias.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}</select>
+            </label>
+            <label className="block"><span className="lbl">Marca</span>
+              <select value={p.marcaId} onChange={(e) => set('marcaId', e.target.value)}><option value="">—</option>{marcas.map((m) => <option key={m.id} value={m.id}>{m.nombre}</option>)}</select>
+            </label>
+            <label className="block"><span className="lbl">Tasa IVA (%)</span><input type="number" value={p.tasaIva} onChange={(e) => set('tasaIva', e.target.value)} /></label>
+            <label className="flex items-end gap-2 text-sm text-slate-700"><input type="checkbox" checked={!!p.publicarEnTienda} onChange={(e) => set('publicarEnTienda', e.target.checked)} /> Publicar en tienda</label>
+            {(['PUBLICO', 'EMPRESA', 'MAYOREO'] as const).map((l) => (
+              <label key={l} className="block"><span className="lbl">Precio {l.toLowerCase()}</span>
+                <input type="number" value={p.precios[l]} onChange={(e) => set('precios', { ...p.precios, [l]: e.target.value })} />
+              </label>
+            ))}
+          </div>
+          <div className="mt-4 flex justify-end"><button onClick={guardar} className="btn-primary">Guardar cambios</button></div>
+        </>)}
       </div>
     </div>
   );

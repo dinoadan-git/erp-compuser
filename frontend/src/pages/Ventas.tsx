@@ -3,8 +3,8 @@ import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
 import { generarTicketVenta } from '../lib/ordenPdf';
 
-interface Prod { id: number; sku: string | null; nombre: string; tasaIva: number; precioPublico: number; disponible: number }
-interface Linea { productoId: number; nombre: string; cantidad: number; precioUnit: number; tasaIva: number }
+interface Prod { id: number; sku: string | null; nombre: string; tipo: string; tasaIva: number; precioPublico: number; disponible: number }
+interface Linea { productoId: number; nombre: string; cantidad: number; precioUnit: number; tasaIva: number; tipo: string }
 
 const TIPO_LBL: Record<string, string> = { TICKET: 'Ticket', FACTURA: 'Factura', COTIZACION: 'Cotización', APARTADO: 'Apartado', NOTA_CREDITO: 'Nota de crédito' };
 const FORMAS: { k: string; label: string }[] = [
@@ -19,7 +19,7 @@ export default function Ventas() {
   const [prods, setProds] = useState<Prod[]>([]);
   const [carrito, setCarrito] = useState<Linea[]>([]);
   const [forma, setForma] = useState('EFECTIVO');
-  const [cobrarIva, setCobrarIva] = useState(true);
+  const [requiereFactura, setRequiereFactura] = useState(false);
   const [tipoVenta, setTipoVenta] = useState('TICKET');
   const [recibido, setRecibido] = useState('');       // efectivo recibido (para cambio)
   const [mixEfectivo, setMixEfectivo] = useState(''); // pago mixto: parte efectivo
@@ -37,18 +37,24 @@ export default function Ventas() {
     if (id) api.get(`/ordenes/${id}`).then((r) => { setOrdenCobro(r.data); setVista('pos'); }).catch(() => {});
   }, []);
   useEffect(() => { if (q.trim()) api.get('/catalogo/productos', { params: { q } }).then((r) => setProds(r.data)); else setProds([]); }, [q]);
-  // IVA opcional solo en efectivo; con otras formas de pago es obligatorio.
-  useEffect(() => { if (forma !== 'EFECTIVO') setCobrarIva(true); }, [forma]);
-
-  const subtotal = carrito.reduce((s, l) => s + l.cantidad * l.precioUnit, 0);
-  const iva = cobrarIva ? carrito.reduce((s, l) => s + l.cantidad * l.precioUnit * (l.tasaIva / 100), 0) : 0;
-  const total = subtotal + iva;
+  // Totales del carrito: los productos físicos ya incluyen IVA; los servicios
+  // son netos y el IVA se agrega solo cuando se requiere factura.
+  const r2n = (n: number) => Math.round(n * 100) / 100;
+  const calcLinea = (l: Linea) => {
+    const bruto = l.cantidad * l.precioUnit; const tasa = l.tasaIva || 16;
+    if (l.tipo === 'SERVICIO') { const ivaM = requiereFactura ? bruto * tasa / 100 : 0; return { base: bruto, ivaM, importe: bruto + ivaM }; }
+    if (requiereFactura) { const base = bruto / (1 + tasa / 100); return { base, ivaM: bruto - base, importe: bruto }; }
+    return { base: bruto, ivaM: 0, importe: bruto };
+  };
+  const subtotal = r2n(carrito.reduce((s, l) => s + calcLinea(l).base, 0));
+  const iva = r2n(carrito.reduce((s, l) => s + calcLinea(l).ivaM, 0));
+  const total = r2n(carrito.reduce((s, l) => s + calcLinea(l).importe, 0));
 
   function agregar(p: Prod) {
     setCarrito((c) => {
       const ex = c.find((l) => l.productoId === p.id);
       if (ex) return c.map((l) => l.productoId === p.id ? { ...l, cantidad: l.cantidad + 1 } : l);
-      return [...c, { productoId: p.id, nombre: p.nombre, cantidad: 1, precioUnit: Number(p.precioPublico), tasaIva: Number(p.tasaIva) }];
+      return [...c, { productoId: p.id, nombre: p.nombre, cantidad: 1, precioUnit: Number(p.precioPublico), tasaIva: Number(p.tasaIva), tipo: p.tipo }];
     });
     setQ(''); setProds([]);
   }
@@ -78,7 +84,7 @@ export default function Ventas() {
         pagos = res;
       }
       const { data } = await api.post('/ventas', {
-        tipo: tipoVenta, cobrarIva,
+        tipo: tipoVenta, requiereFactura,
         items: carrito.map((l) => ({ productoId: l.productoId, cantidad: l.cantidad, precioUnit: l.precioUnit })),
         pagos,
       });
@@ -114,7 +120,7 @@ export default function Ventas() {
   async function cobrarOrden() {
     if (!ordenCobro) return;
     try {
-      const { data } = await api.post(`/ventas/orden/${ordenCobro.id}`, { forma, cobrarIva });
+      const { data } = await api.post(`/ventas/orden/${ordenCobro.id}`, { forma, requiereFactura });
       setMsg(`Orden ${ordenCobro.folio} cobrada. Ticket ${data.folio} por $${Number(data.total).toFixed(2)}`);
       try { const full = await api.get(`/ventas/${data.id}`); generarTicketVenta(full.data, empresa); } catch { /* ignore */ }
       setOrdenCobro(null);
@@ -124,15 +130,23 @@ export default function Ventas() {
     }
   }
 
-  // Desglose de la orden para mostrar en el POS.
+  // Desglose de la orden para mostrar en el POS. `serv` = precio neto (IVA solo
+  // en factura); los demás (refacción/consumible/equipo) ya incluyen IVA.
   const ordLineas = ordenCobro ? [
-    ...(ordenCobro.consumos || []).map((c: any) => ({ desc: c.producto?.nombre ?? `#${c.productoId}`, cant: Number(c.cantidad), precioUnit: Number(c.precioUnit) })),
-    ...(Number(ordenCobro.cotizacionTotal) > 0 ? [{ desc: 'Mano de obra y servicio', cant: 1, precioUnit: Number(ordenCobro.cotizacionTotal) }]
-      : Number(ordenCobro.costoDiagnostico) > 0 ? [{ desc: 'Diagnostico', cant: 1, precioUnit: Number(ordenCobro.costoDiagnostico) }] : []),
+    ...(ordenCobro.consumos || []).map((c: any) => ({ desc: c.producto?.nombre ?? `#${c.productoId}`, cant: Number(c.cantidad), precioUnit: Number(c.precioUnit), serv: c.producto?.tipo === 'SERVICIO' })),
+    ...(Number(ordenCobro.cotizacionTotal) > 0 ? [{ desc: 'Mano de obra y servicio', cant: 1, precioUnit: Number(ordenCobro.cotizacionTotal), serv: true }]
+      : Number(ordenCobro.costoDiagnostico) > 0 ? [{ desc: 'Diagnostico', cant: 1, precioUnit: Number(ordenCobro.costoDiagnostico), serv: true }] : []),
   ] : [];
-  const ordSub = ordLineas.reduce((s, l) => s + l.cant * l.precioUnit, 0);
-  const ordIva = cobrarIva ? ordSub * 0.16 : 0;
-  const ordTotal = ordSub + ordIva;
+  // Subtotal/IVA/Total con el mismo modelo del backend.
+  const ordCalc = ordLineas.map((l: any) => {
+    const bruto = l.cant * l.precioUnit;
+    if (l.serv) { const ivaM = requiereFactura ? bruto * 0.16 : 0; return { base: bruto, ivaM, importe: bruto + ivaM }; }
+    if (requiereFactura) { const base = bruto / 1.16; return { base, ivaM: bruto - base, importe: bruto }; }
+    return { base: bruto, ivaM: 0, importe: bruto };
+  });
+  const ordSub = r2n(ordCalc.reduce((s, x) => s + x.base, 0));
+  const ordIva = r2n(ordCalc.reduce((s, x) => s + x.ivaM, 0));
+  const ordTotal = r2n(ordCalc.reduce((s, x) => s + x.importe, 0));
   const ordAnticipo = Number(ordenCobro?.anticipo) || 0;
   const ordSaldo = Math.max(0, Math.round((ordTotal - ordAnticipo) * 100) / 100);
 
@@ -196,7 +210,7 @@ export default function Ventas() {
             </tbody>
           </table>
           <div className="flex flex-wrap items-end justify-end gap-4 border-t pt-3">
-            <label className="flex items-center gap-2 text-sm mr-auto"><input type="checkbox" checked={cobrarIva} disabled={forma !== 'EFECTIVO'} onChange={(e) => setCobrarIva(e.target.checked)} /> Cobrar IVA {forma !== 'EFECTIVO' && <span className="text-xs text-slate-400">(obligatorio en {forma.toLowerCase()})</span>}</label>
+            <label className="flex items-center gap-2 text-sm mr-auto"><input type="checkbox" checked={requiereFactura} onChange={(e) => setRequiereFactura(e.target.checked)} /> Requiere factura <span className="text-xs text-slate-400">(agrega IVA a servicios)</span></label>
             <div className="text-sm text-right">
               <div>Subtotal: ${ordSub.toFixed(2)}</div>
               <div>IVA: ${ordIva.toFixed(2)}</div>
@@ -280,7 +294,7 @@ export default function Ventas() {
               </div>
             ) : (<>
               <div className="flex justify-between"><span>Subtotal</span><span>${subtotal.toFixed(2)}</span></div>
-              <label className="flex items-center justify-between"><span className="flex items-center gap-2"><input type="checkbox" checked={cobrarIva} disabled={forma !== 'EFECTIVO'} onChange={(e) => setCobrarIva(e.target.checked)} /> Cobrar IVA</span><span>${iva.toFixed(2)}</span></label>
+              <label className="flex items-center justify-between"><span className="flex items-center gap-2"><input type="checkbox" checked={requiereFactura} onChange={(e) => setRequiereFactura(e.target.checked)} /> Requiere factura</span><span>${iva.toFixed(2)}</span></label>
               <div className="flex justify-between text-lg font-bold"><span>Total</span><span>${total.toFixed(2)}</span></div>
 
               {/* Formas de pago (botones) */}

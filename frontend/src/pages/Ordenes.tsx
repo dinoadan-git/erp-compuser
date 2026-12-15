@@ -552,10 +552,12 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
   }
 
   const navigate = useNavigate();
+  // Refacciones/consumibles/equipo ya incluyen IVA; servicios y mano de obra van
+  // netos (el IVA se agrega solo al facturar). Estimado = ticket (sin factura).
   const partsNet = (orden.consumos || []).reduce((s: number, c: any) => s + Number(c.cantidad) * Number(c.precioUnit), 0);
   const laborNet = Number(orden.cotizacionTotal) > 0 ? Number(orden.cotizacionTotal) : Number(orden.costoDiagnostico) || 0;
   const baseCobro = partsNet + laborNet;
-  const totalCobro = Math.round(baseCobro * 1.16 * 100) / 100;
+  const totalCobro = Math.round(baseCobro * 100) / 100;
   function irACobrarPos() { navigate(`/ventas?orden=${orden.id}`); }
   async function cambiarAEntregado() {
     try { await api.post(`/ordenes/${orden.id}/estatus`, { estatus: 'ENTREGADO', nota: 'Equipo entregado y cobrado' }); setMsg('Orden entregada'); onReload(); }
@@ -665,13 +667,13 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
                     <td className="py-1">{c.producto?.nombre ?? `#${c.productoId}`}{c.producto?.tipo === 'SERVICIO' && <span className="ml-1 text-xs text-slate-400">(servicio)</span>}</td>
                     <td className="py-1 text-right">{Number(c.cantidad)}</td>
                     <td className="py-1 text-right">
-                      {bloqueado ? `$${Number(c.precioUnit).toFixed(2)}` : (
+                      {(!bloqueado && c.producto?.tipo === 'SERVICIO') ? (
                         <span className="inline-flex items-center gap-0.5">$
                           <input type="number" min={0} step="0.01" defaultValue={Number(c.precioUnit)} className="w-24 text-right"
                             onBlur={(e) => { const v = Number(e.target.value); if (v !== Number(c.precioUnit)) guardarPrecioConsumo(c.id, v); }}
                             onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />
                         </span>
-                      )}
+                      ) : `$${Number(c.precioUnit).toFixed(2)}`}
                     </td>
                     <td className="py-1 text-right">${(Number(c.cantidad) * Number(c.precioUnit)).toFixed(2)}</td>
                     <td className="py-1 text-right">{!bloqueado && <button onClick={() => eliminarConsumo(c.id)} title="Eliminar" className="text-red-500 hover:text-red-700">✕</button>}</td>
@@ -710,7 +712,7 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
           ) : (
             <div className="flex flex-wrap items-end gap-3">
               <div>
-                <div className="text-slate-500 text-xs">Importe estimado (refacciones + mano de obra, IVA incl.)</div>
+                <div className="text-slate-500 text-xs">Importe estimado (ticket · IVA incluido en refacciones, servicios netos)</div>
                 <div className="text-2xl font-bold text-primary-700">${totalCobro.toFixed(2)}</div>
                 <div className="text-xs text-slate-400">Refacciones ${partsNet.toFixed(2)} + Mano de obra ${laborNet.toFixed(2)}</div>
                 {Number(orden.anticipo) > 0 && (

@@ -299,8 +299,11 @@ ordenesRouter.post('/:id/consumos', async (req, res, next) => {
     const chk = await bloqueoEdicion(ordenId, req.user!);
     if (chk.notFound) return res.status(404).json({ error: 'Orden no encontrada' });
     if (chk.bloqueado) return res.status(403).json({ error: MSG_BLOQUEO });
-    const { productoId, cantidad } = z.object({
+    const { productoId, cantidad, requiereAutorizacion } = z.object({
       productoId: z.coerce.number(), cantidad: z.coerce.number().positive(),
+      // Si la orden está en reparación y esta nueva refacción requiere visto bueno
+      // del cliente, la orden regresa a "Esperando autorización".
+      requiereAutorizacion: z.boolean().optional(),
     }).parse(req.body);
 
     const producto = await prisma.producto.findUnique({ where: { id: productoId }, include: { existencia: true, precios: true } });
@@ -312,6 +315,7 @@ ordenesRouter.post('/:id/consumos', async (req, res, next) => {
     }
     const costoUnit = Number(producto.costoPromedio);
     const precioUnit = Number(producto.precios.find((p) => p.lista === 'PUBLICO')?.precio ?? 0);
+    const actual = await prisma.ordenTrabajo.findUnique({ where: { id: ordenId }, select: { estatus: true } });
 
     const consumo = await prisma.$transaction(async (tx) => {
       const c = await tx.consumoRefaccion.create({ data: { ordenId, productoId, cantidad, costoUnit, precioUnit } });
@@ -320,7 +324,25 @@ ordenesRouter.post('/:id/consumos', async (req, res, next) => {
       }
       return c;
     });
-    res.status(201).json(consumo);
+
+    // Nueva refacción durante la reparación que requiere autorización del cliente:
+    // la orden regresa a "Esperando autorización" y se avisa al cliente.
+    let regresoAutorizacion = false;
+    if (requiereAutorizacion && actual?.estatus === 'EN_REPARACION') {
+      await prisma.ordenTrabajo.update({
+        where: { id: ordenId },
+        data: {
+          estatus: 'ESPERANDO_AUTORIZACION',
+          bitacora: { create: { estatus: 'ESPERANDO_AUTORIZACION', nota: `Nueva refacción "${producto.nombre}": requiere autorización del cliente`, usuarioId: req.user!.id } },
+        },
+      });
+      try {
+        const ordenFull = await prisma.ordenTrabajo.findUnique({ where: { id: ordenId }, include: { cliente: true, equipo: true } });
+        if (ordenFull) await notificar({ evento: 'autorizacion', orden: ordenFull });
+      } catch { /* la notificación no debe bloquear el consumo */ }
+      regresoAutorizacion = true;
+    }
+    res.status(201).json({ ...consumo, regresoAutorizacion });
   } catch (e) { next(e); }
 });
 

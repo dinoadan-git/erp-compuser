@@ -555,8 +555,23 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
 
   async function agregarRefaccion(productoId: number) {
     const cant = prompt('Cantidad a consumir:'); if (!cant) return;
-    try { await api.post(`/ordenes/${orden.id}/consumos`, { productoId, cantidad: Number(cant) }); setMsg('Refaccion consumida (inventario descontado)'); setQ(''); setProds([]); onReload(); }
-    catch (e: any) { setMsg(e?.response?.data?.error ?? 'Error'); }
+    // Si la orden está en reparación, preguntar si la nueva refacción requiere
+    // autorización del cliente (regresa a "Esperando autorización") o la asume la empresa.
+    let requiereAutorizacion = false;
+    if (orden.estatus === 'EN_REPARACION') {
+      requiereAutorizacion = confirm(
+        '¿Esta refacción adicional requiere AUTORIZACIÓN del cliente?\n\n' +
+        'Aceptar = Sí: la orden regresa a "Esperando autorización" y se avisa al cliente.\n' +
+        'Cancelar = No: la empresa la suministra y la orden sigue en reparación.'
+      );
+    }
+    try {
+      await api.post(`/ordenes/${orden.id}/consumos`, { productoId, cantidad: Number(cant), requiereAutorizacion });
+      setMsg(requiereAutorizacion
+        ? 'Refacción agregada. La orden regresó a "Esperando autorización" para el visto bueno del cliente.'
+        : 'Refacción consumida (inventario descontado).');
+      setQ(''); setProds([]); onReload();
+    } catch (e: any) { setMsg(e?.response?.data?.error ?? 'Error'); }
   }
   async function guardarPrecioConsumo(consumoId: number, precioUnit: number) {
     try { await api.put(`/ordenes/${orden.id}/consumos/${consumoId}`, { precioUnit }); setMsg('Precio actualizado'); onReload(); }

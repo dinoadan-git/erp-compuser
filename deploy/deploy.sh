@@ -26,7 +26,14 @@ npm run build
 
 echo ">> Reiniciando servicio de la API"
 sudo systemctl restart csa-epson-api
-sudo systemctl reload nginx || true
+
+echo ">> Recargando Caddy (reverse proxy)"
+# Recarga Caddy si el servicio existe; no interrumpe el deploy si falla.
+if systemctl list-unit-files 2>/dev/null | grep -q '^caddy\.service'; then
+  sudo systemctl reload caddy || sudo systemctl restart caddy || true
+else
+  echo "   (servicio caddy no encontrado; se omite la recarga)"
+fi
 
 echo ">> Listo. Estado del servicio:"
 sudo systemctl --no-pager status csa-epson-api | head -5

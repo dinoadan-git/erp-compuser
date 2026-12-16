@@ -516,6 +516,23 @@ function pillEstatus(estatus: string): string {
   return 'pill-amber';
 }
 
+// Ruta principal del flujo para el step progress bar.
+const MAIN_STEPS = ['RECIBIDO', 'EN_DIAGNOSTICO', 'ESPERANDO_AUTORIZACION', 'EN_REPARACION', 'EN_PRUEBAS_CALIDAD', 'LISTO_ENTREGA_REPARADO', 'ENTREGADO'];
+const STEP_CORTO: Record<string, string> = {
+  RECIBIDO: 'Recibido', EN_DIAGNOSTICO: 'Diagnóstico', ESPERANDO_AUTORIZACION: 'Autorización',
+  EN_REPARACION: 'Reparación', EN_PRUEBAS_CALIDAD: 'Pruebas', LISTO_ENTREGA_REPARADO: 'Listo', ENTREGADO: 'Entregado',
+};
+// Estados de rama -> el paso principal al que equivalen en el avance.
+const RAMA_A_PASO: Record<string, number> = {
+  EN_TRAMITE_GARANTIA_EPSON: 2, ESPERANDO_REFACCION: 3, LISTO_ENTREGA_SIN_REPARAR: 5, ABANDONO: 6, CANCELADO: -1,
+};
+// Índice de avance en la ruta principal para un estatus dado.
+function pasoActual(estatus: string): number {
+  const i = MAIN_STEPS.indexOf(estatus);
+  if (i >= 0) return i;
+  return RAMA_A_PASO[estatus] ?? -1;
+}
+
 function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecnicos: any[]; user: any; onBack: () => void; onReload: () => void }) {
   const [msg, setMsg] = useState('');
   const [transiciones, setTransiciones] = useState<Record<string, string[]>>({});
@@ -598,6 +615,44 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
             <button onClick={() => generarOrdenPdf(orden, empresa)} className="btn-primary text-xs">Orden de servicio PDF</button>
           </div>
         </div>
+
+        {/* Avance de la orden: step progress bar + avanzar estatus */}
+        <div className="mt-3 border-t border-dashed border-slate-200 pt-3">
+          <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-slate-500">Avance de la orden</div>
+          <div className="flex items-start overflow-x-auto pb-1">
+            {MAIN_STEPS.map((s, i) => {
+              const pa = pasoActual(orden.estatus);
+              const done = pa > i; const current = pa === i;
+              return (
+                <div key={s} className="relative flex min-w-[68px] flex-1 flex-col items-center text-center">
+                  {i > 0 && <span className={`absolute left-[-50%] top-[13px] h-0.5 w-full ${pa >= i ? 'bg-emerald-500' : 'bg-slate-200'}`} />}
+                  <span className={`relative z-10 grid h-7 w-7 place-items-center rounded-full border-2 text-xs font-bold ${done ? 'border-emerald-500 bg-emerald-500 text-white' : current ? 'border-primary-600 bg-primary-600 text-white ring-4 ring-primary-100' : 'border-slate-200 bg-white text-slate-400'}`}>
+                    {done ? '✓' : i + 1}
+                  </span>
+                  <span className={`mt-1 text-[11px] leading-tight ${current ? 'font-semibold text-slate-800' : done ? 'text-slate-600' : 'text-slate-400'}`}>{STEP_CORTO[s]}</span>
+                </div>
+              );
+            })}
+          </div>
+          {permitidos.length === 0 ? (
+            <p className="mt-2 text-xs text-slate-400">Estatus final: esta orden ya no admite cambios.</p>
+          ) : (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-500">Avanzar a:</span>
+              {permitidos.map((s) => {
+                const sel = estatus === s; const esCancel = s === 'CANCELADO';
+                return (
+                  <button key={s} onClick={() => setEstatus(s)}
+                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${sel ? (esCancel ? 'border-red-600 bg-red-600 text-white' : 'border-primary-600 bg-primary-600 text-white') : (esCancel ? 'border-red-300 text-red-600 hover:bg-red-50' : 'border-primary-300 text-primary-700 hover:bg-primary-50')}`}>
+                    {ESTATUS_LABEL[s] ?? s}
+                  </button>
+                );
+              })}
+              <input className="min-w-[140px] flex-1" style={{ maxWidth: '22rem' }} placeholder="Nota (opcional)" value={nota} onChange={(e) => setNota(e.target.value)} />
+              <button onClick={cambiarEstatus} className="btn-success px-4 py-1.5 text-xs">Actualizar estatus</button>
+            </div>
+          )}
+        </div>
       </div>
       {msg && <div className="mb-4 rounded-xl bg-primary-50 px-4 py-3 text-sm text-primary-800 ring-1 ring-primary-100">{msg}</div>}
       <p className="mb-4 text-sm text-slate-500 md:hidden">{orden.cliente?.nombre} · {orden.equipo?.tipo} {orden.equipo?.marca} {orden.equipo?.modelo} ({orden.equipo?.numeroSerie || 's/n'})</p>
@@ -619,33 +674,32 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
           </div>
         </div>
 
-        {/* Cambiar estatus */}
-        <div className="card text-sm space-y-2">
-          <h2 className="font-semibold">Cambiar estatus</h2>
-          <div className="text-xs text-slate-500">Actual: <b>{ESTATUS_LABEL[orden.estatus] ?? orden.estatus}</b></div>
-          {permitidos.length === 0 ? (
-            <p className="text-slate-400">Estatus final: esta orden ya no admite cambios.</p>
-          ) : (<>
-            <select value={estatus} onChange={(e) => setEstatus(e.target.value)} className="w-full border rounded px-2 py-1">
-              {permitidos.map((s) => <option key={s} value={s}>{ESTATUS_LABEL[s] ?? s}</option>)}
-            </select>
-            <input className="w-full border rounded px-2 py-1" placeholder="Nota (opcional)" value={nota} onChange={(e) => setNota(e.target.value)} />
-            <button onClick={cambiarEstatus} className="btn-success px-4 py-1.5">Actualizar estatus</button>
-            <p className="text-xs text-slate-400">Solo se muestran los siguientes pasos validos del flujo; no se puede regresar a un estatus anterior.</p>
-          </>)}
+        {/* Bitacora (junto a Datos del equipo) */}
+        <div className="card text-sm">
+          <h2 className="font-semibold mb-2">Bitacora</h2>
+          <ol className="border-l-2 border-primary-200 pl-4 space-y-3">
+            {(orden.bitacora || []).map((b: any) => (
+              <li key={b.id}>
+                <div className="font-medium">{ESTATUS_LABEL[b.estatus] ?? b.estatus}{b.soloInterno && <span className="text-xs text-slate-400"> · interno</span>}</div>
+                {b.nota && <div className="text-slate-500">{b.nota}</div>}
+                <div className="text-xs text-slate-400">{new Date(b.creadoEn).toLocaleString()} {b.usuario?.nombre ? `· ${b.usuario.nombre}` : ''}</div>
+              </li>
+            ))}
+            {(orden.bitacora || []).length === 0 && <li className="text-slate-400">Sin movimientos</li>}
+          </ol>
         </div>
 
         {/* Diagnostico y cotizacion */}
         <div className="card text-sm space-y-2 md:col-span-2">
           <div className="flex items-center justify-between">
-            <h2 className="font-semibold">Diagnostico y cotizacion</h2>
+            <h2 className="font-semibold">Diagnóstico y mano de obra</h2>
             {bloqueado && <span className="pill pill-gray">🔒 Bloqueado (reparada/entregada)</span>}
           </div>
           {bloqueado && <p className="text-xs text-amber-600">La orden ya está reparada/entregada. Solo un administrador puede editar este bloque.</p>}
           <textarea className="w-full" style={{ minHeight: '110px' }} placeholder="Diagnostico del tecnico" value={ed.diagnostico} disabled={bloqueado} onChange={(e) => setEd({ ...ed, diagnostico: e.target.value })} />
           <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
             <label><span className="lbl">Costo diagnostico</span><input type="number" value={ed.costoDiagnostico} disabled={bloqueado} onChange={(e) => setEd({ ...ed, costoDiagnostico: Number(e.target.value) })} /></label>
-            <label><span className="lbl">Cotizacion total</span><input type="number" value={ed.cotizacionTotal} disabled={bloqueado} onChange={(e) => setEd({ ...ed, cotizacionTotal: Number(e.target.value) })} /></label>
+            <label><span className="lbl">Mano de obra</span><input type="number" value={ed.cotizacionTotal} disabled={bloqueado} onChange={(e) => setEd({ ...ed, cotizacionTotal: Number(e.target.value) })} /></label>
             <label><span className="lbl">Garantia</span><select value={ed.tipoGarantia} disabled={bloqueado} onChange={(e) => setEd({ ...ed, tipoGarantia: e.target.value })}><option value="NINGUNA">Ninguna</option><option value="EPSON">EPSON</option><option value="TALLER">Taller</option></select></label>
           </div>
           {!bloqueado && <button onClick={guardarEdicion} className="btn-primary px-4 py-1.5">Guardar cambios</button>}
@@ -726,21 +780,6 @@ function Detalle({ orden, tecnicos, user, onBack, onReload }: { orden: any; tecn
               {baseCobro <= 0 && <span className="text-xs text-amber-600">Captura la cotizacion antes de cobrar.</span>}
             </div>
           )}
-        </div>
-
-        {/* Bitacora */}
-        <div className="card text-sm md:col-span-2">
-          <h2 className="font-semibold mb-2">Bitacora</h2>
-          <ol className="border-l-2 border-primary-200 pl-4 space-y-3">
-            {(orden.bitacora || []).map((b: any) => (
-              <li key={b.id}>
-                <div className="font-medium">{ESTATUS_LABEL[b.estatus] ?? b.estatus}{b.soloInterno && <span className="text-xs text-slate-400"> · interno</span>}</div>
-                {b.nota && <div className="text-slate-500">{b.nota}</div>}
-                <div className="text-xs text-slate-400">{new Date(b.creadoEn).toLocaleString()} {b.usuario?.nombre ? `· ${b.usuario.nombre}` : ''}</div>
-              </li>
-            ))}
-            {(orden.bitacora || []).length === 0 && <li className="text-slate-400">Sin movimientos</li>}
-          </ol>
         </div>
 
         {/* Notificaciones al cliente */}
